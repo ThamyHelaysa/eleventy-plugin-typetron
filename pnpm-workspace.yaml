@@ -1,0 +1,7 @@
+# Only these packages may run install scripts (pnpm blocks the rest).
+allowBuilds:
+  esbuild: true
+
+# Don't install a version published less than a day ago: a hijacked release
+# is usually caught and pulled within hours.
+minimumReleaseAge: 1440

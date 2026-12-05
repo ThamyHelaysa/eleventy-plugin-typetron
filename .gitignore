@@ -1,0 +1,8 @@
+node_modules/
+lib/
+test/fixture/_site*/
+test-results/
+playwright-report/
+.DS_Store
+.env
+.env.*

@@ -1,0 +1,52 @@
+{
+  "name": "eleventy-plugin-typetron",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Try font files on your real Eleventy site, in the local dev server only. The production build never changes.",
+  "license": "MIT",
+  "author": "Thamires H Santos",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ThamyHelaysa/eleventy-plugin-typetron.git"
+  },
+  "keywords": [
+    "eleventy",
+    "eleventy-plugin",
+    "fonts",
+    "typography"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@11ty/eleventy": "^3.0.0 || >=4.0.0-alpha.12"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks",
+    "build": "node -e \"fs.rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && esbuild src/panel/panel.ts --bundle --format=esm --target=es2022 --outfile=lib/panel.js",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "fixture": "node scripts/serve-fixture.ts"
+  },
+  "packageManager": "pnpm@12.26.0+sha512.5b4e5e08e703dcbc8bfe091e747d1cf70b3449d96da39137b050cb4904f3eaa4ce3cf9e45fb09a3290a64f03d8e8b370f95b90ef9a937fd00fb39f83348345a9",
+  "devDependencies": {
+    "@11ty/eleventy": "4.0.0-alpha.12",
+    "@11ty/eleventy-v3": "npm:@11ty/eleventy@^3.1.8",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^24.19.4",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

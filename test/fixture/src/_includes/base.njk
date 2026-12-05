@@ -1,0 +1,26 @@
+{%- set themeScript -%}{% include "inline-theme.js" %}{%- endset -%}
+{%- set themeStyle -%}{% include "inline-critical.css" %}{%- endset -%}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' {{ themeScript | trim | cspHash }}; style-src 'self' {{ themeStyle | trim | cspHash }}; font-src 'self'; img-src 'self' data:; base-uri 'self'; object-src 'none'; form-action 'self';"
+  >
+  <title>{{ title }} · Typetron fixture</title>
+  <style>{{ themeStyle | trim | safe }}</style>
+  <script>{{ themeScript | trim | safe }}</script>
+  <link rel="stylesheet" href="/assets/site.css">
+  <script type="module" src="/assets/components.js"></script>
+</head>
+<body>
+  <header>
+    <nav><a href="/">Home</a> · <a href="/blog/">Blog</a></nav>
+  </header>
+  <main>
+    {{ content | safe }}
+  </main>
+</body>
+</html>
