@@ -41,6 +41,7 @@ DOM included), switching between candidates with a shortcut, fine-tuning
 Typetron never edits your CSP. It works with a strict one, including hash-only `style-src`, as long as your policy allows:
 
 - `script-src 'self'` (the panel is a script served by your dev server)
+- `connect-src 'self'` (the panel fetches the list of fonts in the folder)
 - `font-src 'self'` (fonts from the folder, and dragged files, load from your own origin)
 
 No `'unsafe-inline'` is needed for styles.
