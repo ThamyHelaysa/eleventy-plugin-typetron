@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 // response only.
 const pluginMarks = /__typetron|typetron-panel/;
 
-for (const mode of ["on", "off"]) {
+for (const mode of ["on", "off", "prefix"]) {
   test(`_site-${mode} has the pages and nothing from the plugin`, () => {
     const output = fileURLToPath(new URL(`../fixture/_site-${mode}/`, import.meta.url));
     const files = readdirSync(output, { recursive: true, withFileTypes: true })

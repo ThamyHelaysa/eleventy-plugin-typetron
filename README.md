@@ -23,6 +23,7 @@ TYPETRON=~/Downloads/fonts npm start
 - **Turn it on.** To start with Typetron you must first: get your Eleventy site running its dev server (`--serve`), and the `TYPETRON` variable pointing at a folder of your choice.
 - **Nothing is written to your output.** The panel is added to each page in the dev server's response, never to the files in your output folder.
 - **Your fonts stay where they are.** The dev server serves `.woff2`, `.woff`, `.ttf` and `.otf` files from that one folder, under `/__typetron/`. You can also drag a font file onto the panel.
+- **Live reload becomes a full reload** while Typetron is on: the plugin turns off the dev server's DOM diffing (`domDiff: false`), which would remove the panel.
 - **Your choices are persisted** across pages and reloads until you clear them.
 
 Planned for v1: fonts for headings and body through your CSS custom properties,
