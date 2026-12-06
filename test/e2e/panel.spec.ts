@@ -111,3 +111,29 @@ test("Clear removes all saved state and the page goes back to Site fonts", async
   await expect(page.getByLabel("--font-serif")).toHaveValue("");
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
 });
+
+test("every Panel control can be reached and used from the keyboard", async ({ page, browserName }) => {
+  // WebKit, like Safari, only tabs to buttons and links with Alt.
+  const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
+  await page.goto(`${servers.on}/`);
+  const [sans, serif, mono] = tokens.map((token) => page.getByLabel(token));
+  const clear = page.getByRole("button", { name: "Clear" });
+  const bodyText = page.locator("main > p").first();
+  await expect(sans!).toBeVisible();
+
+  // The Panel comes after the site's own controls.
+  for (let presses = 0; presses < 10 && !(await sans!.evaluate((el) => el.matches(":focus"))); presses++) {
+    await page.keyboard.press(tab);
+  }
+  await expect(sans!).toBeFocused();
+  await page.keyboard.type("J");
+  await expect(bodyText).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+
+  for (const control of [serif!, mono!, clear]) {
+    await page.keyboard.press(tab);
+    await expect(control).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+  await expect(bodyText).toHaveCSS("font-family", /Fixture Mono/);
+  await expect(clear).toBeFocused();
+});
