@@ -27,6 +27,55 @@ async function folderFonts(): Promise<string[]> {
   return (await fetch(new URL("fonts.json", import.meta.url))).json();
 }
 
+// The spec's Candidate shape: Site fonts first, then Candidates holding
+// Assignments. Target and font are tagged, so Selector and Group targets and
+// Dropped fonts fit in later without a migration.
+interface Assignment {
+  target: { token: string };
+  font: { folder: string };
+}
+interface Candidate {
+  name: string;
+  assignments: Assignment[];
+}
+interface State {
+  candidates: Candidate[];
+  active: number;
+}
+
+function freshState(): State {
+  return {
+    candidates: [
+      { name: "Site fonts", assignments: [] },
+      { name: "Candidate 1", assignments: [] },
+    ],
+    active: 1,
+  };
+}
+
+// Token targets go in one constructed sheet on the document, `:root` only,
+// with no layer (ADR-0004).
+const tokenSheet = new CSSStyleSheet();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet];
+let faces: FontFace[] = [];
+
+/** Applies the Active candidate's Assignments to the page. */
+function apply(state: State): void {
+  for (const face of faces) document.fonts.delete(face);
+  faces = [];
+  let declarations = "";
+  for (const { target, font } of state.candidates[state.active]!.assignments) {
+    // Each Assignment loads its own face, under its own name.
+    const family = `${font.folder} (${target.token})`;
+    const url = new URL(`fonts/${encodeURIComponent(font.folder)}`, import.meta.url);
+    const face = new FontFace(family, `url("${url}")`);
+    document.fonts.add(face);
+    faces.push(face);
+    declarations += `${target.token}: ${JSON.stringify(family)}; `;
+  }
+  tokenSheet.replaceSync(`:root { ${declarations}}`);
+}
+
 function option(value: string, text = value): HTMLOptionElement {
   const element = document.createElement("option");
   element.value = value;
@@ -46,10 +95,19 @@ class TypetronPanel extends HTMLElement {
     section.append(heading);
     root.append(section);
 
+    const state = freshState();
     const fonts = await folderFonts();
     for (const token of siteTokens()) {
       const select = document.createElement("select");
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
+      select.addEventListener("change", () => {
+        const candidate = state.candidates[state.active]!;
+        const others = candidate.assignments.filter((assignment) => assignment.target.token !== token);
+        candidate.assignments = select.value
+          ? [...others, { target: { token }, font: { folder: select.value } }]
+          : others;
+        apply(state);
+      });
       const label = document.createElement("label");
       label.append(token, select);
       section.append(label);

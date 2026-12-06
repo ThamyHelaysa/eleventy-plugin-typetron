@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { servers } from "../../playwright.config.ts";
+import { componentsReady, recordCspViolations } from "./csp.ts";
 
 const tokens = ["--font-sans", "--font-serif", "--font-mono"];
 
@@ -22,4 +23,30 @@ test("offers a Token target only when the site gives it a value", async ({ page 
   await expect(page.getByLabel("--font-sans")).toBeVisible();
   await expect(page.getByLabel("--font-mono")).toBeVisible();
   await expect(page.getByLabel("--font-serif")).toHaveCount(0);
+});
+
+test("an Assignment on a Token target changes elements using that token, in shadow roots too", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
+  await page.getByLabel("--font-mono").selectOption("JetBrains Mono.ttf");
+
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  // The fixture's --font-sans points at --font-mono, so body text follows it.
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect(page.locator("fixture-card p")).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
+    .toBe(2);
+
+  // ADR-0004: a constructed sheet on the document. The fixture's CSP would
+  // report any <style>; an inline style on <html> it would not.
+  const tokenRules = await page.evaluate(() =>
+    document.adoptedStyleSheets.flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)).join(),
+  );
+  expect(tokenRules).toContain("--font-serif");
+  await expect(page.locator("html")).not.toHaveAttribute("style");
+  expect(await violations()).toEqual([]);
 });
