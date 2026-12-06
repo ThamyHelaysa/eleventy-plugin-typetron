@@ -137,3 +137,48 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(bodyText).toHaveCSS("font-family", /Fixture Mono/);
   await expect(clear).toBeFocused();
 });
+
+for (const route of ["/", "/blog/", "/blog/first-post/"]) {
+  test(`the Panel's styles don't change the site on ${route}`, async ({ page }) => {
+    const siteStyles = async (origin: string) => {
+      await page.goto(origin + route);
+      await componentsReady(page);
+      if (origin === servers.on) await expect(page.getByRole("button", { name: "Clear" })).toBeVisible();
+      // Every site element, and those in the fixture's open shadow roots.
+      return page.evaluate(() =>
+        [...document.querySelectorAll("html, body, body *:not(script, typetron-panel)")]
+          .flatMap((element) => [element, ...(element.shadowRoot?.querySelectorAll("*") ?? [])])
+          .map((element) => {
+            const style = getComputedStyle(element);
+            return [element.tagName, style.fontFamily, style.fontSize, style.lineHeight, style.color, style.margin].join(" ");
+          }),
+      );
+    };
+    expect(await siteStyles(servers.on)).toEqual(await siteStyles(servers.off));
+  });
+}
+
+test("the site's CSS doesn't change the Panel", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await expect(page.getByRole("button", { name: "Clear" })).toBeVisible();
+  const panelStyles = () =>
+    page.locator("typetron-panel").evaluate((panel) =>
+      [...panel.shadowRoot!.querySelectorAll("*")].map((element) => {
+        const style = getComputedStyle(element);
+        return [element.tagName, style.fontFamily, style.fontSize, style.color, style.letterSpacing, style.textTransform].join(" ");
+      }),
+    );
+  const before = await panelStyles();
+
+  // The site's fonts change, and it styles body and the Panel's element types.
+  await page.getByLabel("--font-sans").selectOption("League Gothic.otf");
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      body { color: rgb(255, 0, 0); font: italic 30px/3 serif; letter-spacing: 2px; text-transform: uppercase; }
+      section, h2, label, select, option, button { font-family: "Site Rule" !important; color: rgb(255, 0, 0) !important; }
+    `);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+  expect(await panelStyles()).toEqual(before);
+});
