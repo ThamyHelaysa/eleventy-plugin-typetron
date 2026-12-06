@@ -4,7 +4,12 @@ import { prefixed, servers } from "../../playwright.config.ts";
 
 // Font files directly in test/fixture/fonts. OFL.txt and nested/Nested.woff2
 // are there too and must never be listed or served.
-const folderFonts = ["InterVariable.woff2", "JetBrains Mono.ttf", "League Gothic.otf", "Literata Regular.woff"];
+const folderFonts = [
+  "InterVariable.woff2",
+  "JetBrains Mono.ttf",
+  "League Gothic.otf",
+  "Literata Regular.woff",
+];
 const pages = ["/", "/blog/", "/blog/first-post/"];
 const panelMarkup = (prefix: string) =>
   `<typetron-panel></typetron-panel><script type="module" src="${prefix}__typetron/panel.js"></script>`;
@@ -21,7 +26,8 @@ test.describe("TYPETRON on", () => {
     const response = await request.get(`${servers.on}/__typetron/fonts/Literata%20Regular.woff`);
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toBe("font/woff");
-    expect(await response.body()).toEqual(readFileSync(new URL("../fixture/fonts/Literata Regular.woff", import.meta.url)));
+    const file = new URL("../fixture/fonts/Literata Regular.woff", import.meta.url);
+    expect(await response.body()).toEqual(readFileSync(file));
   });
 
   // Each file exists on disk; the last path's encoding is malformed.
@@ -90,7 +96,12 @@ test.describe("TYPETRON off", () => {
 
 // The fixture's own dev-server middleware sets this header on every response.
 test("the site's own middleware still runs with Typetron on and off", async ({ request }) => {
-  for (const url of [`${servers.on}/`, `${servers.on}/__typetron/fonts.json`, `${servers.on}/assets/site.css`, `${servers.off}/`]) {
+  for (const url of [
+    `${servers.on}/`,
+    `${servers.on}/__typetron/fonts.json`,
+    `${servers.on}/assets/site.css`,
+    `${servers.off}/`,
+  ]) {
     expect((await request.get(url)).headers()["x-fixture-middleware"], url).toBe("ran");
   }
 });

@@ -68,20 +68,25 @@ function send(res: ServerResponse, status: number, type: string, body: string | 
 
 /**
  * Sends the HTML page the dev server would send, with the Panel before
- * `</body>`. Read from the output, never written back (ADR-0002). Like the
- * dev server's live reload, skips fetches that aren't navigations.
+ * `</body>`. Read from the output, never written back (ADR-0002). A file
+ * without `</body>` (a fragment) is left to the dev server.
  * Returns whether it sent a response.
  */
-async function page(server: DevServer, req: IncomingMessage, res: ServerResponse, base: string): Promise<boolean> {
-  const mode = req.headers["sec-fetch-mode"];
-  if (req.method !== "GET" || (mode && mode !== "navigate")) return false;
+async function sendWithPanel(
+  server: DevServer,
+  req: IncomingMessage,
+  res: ServerResponse,
+  base: string,
+): Promise<boolean> {
+  if (req.method !== "GET") return false;
   const match = server.mapUrlToFilePath(req.url ?? "/");
   if (match.statusCode !== 200 || !match.filepath?.endsWith(".html")) return false;
   const html = await readFile(match.filepath, "utf8");
-  const panel = `<typetron-panel></typetron-panel><script type="module" src="${base}panel.js"></script>`;
-  const at = html.lastIndexOf("</body>");
+  const bodyEnd = html.lastIndexOf("</body>");
+  if (bodyEnd === -1) return false;
+  const markup = `<typetron-panel></typetron-panel><script type="module" src="${base}panel.js"></script>`;
   for (const [key, value] of Object.entries(server.options.headers ?? {})) res.setHeader(key, value);
-  send(res, 200, "text/html; charset=utf-8", at === -1 ? html + panel : html.slice(0, at) + panel + html.slice(at));
+  send(res, 200, "text/html; charset=utf-8", html.slice(0, bodyEnd) + markup + html.slice(bodyEnd));
   return true;
 }
 
@@ -91,16 +96,16 @@ async function respond(
   req: IncomingMessage,
   res: ServerResponse,
   folder: string,
-  panel: URL,
+  panelScript: URL,
 ): Promise<boolean> {
   const base = `${server.options.pathPrefix}__typetron/`;
   const { pathname } = new URL(req.url ?? "/", "http://localhost/");
-  if (!pathname.startsWith(base)) return page(server, req, res, base);
+  if (!pathname.startsWith(base)) return sendWithPanel(server, req, res, base);
   const route = pathname.slice(base.length);
   if (route === "fonts.json") {
     send(res, 200, "application/json", JSON.stringify(await folderFonts(folder)));
   } else if (route === "panel.js") {
-    send(res, 200, "text/javascript", await readFile(panel));
+    send(res, 200, "text/javascript", await readFile(panelScript));
   } else {
     const name = route.startsWith("fonts/") ? decode(route.slice("fonts/".length)) : "";
     // Only a listed name is served, so `../`, subfolders and other files never are.
@@ -114,7 +119,7 @@ async function respond(
 }
 
 function middleware(folder: string) {
-  const panel = new URL("./panel.js", import.meta.url);
+  const panelScript = new URL("./panel.js", import.meta.url);
   return async function typetronMiddleware(
     this: DevServer,
     req: IncomingMessage,
@@ -122,7 +127,7 @@ function middleware(folder: string) {
     next: () => void,
   ): Promise<void> {
     try {
-      if (await respond(this, req, res, folder, panel)) return;
+      if (await respond(this, req, res, folder, panelScript)) return;
     } catch (error) {
       // Eleventy 3 doesn't catch a failing async middleware: it would end the dev server.
       return send(res, 500, "text/plain; charset=utf-8", String(error));
