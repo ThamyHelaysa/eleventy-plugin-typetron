@@ -100,3 +100,14 @@ test("an Assignment whose Folder font is no longer listed is shown as missing, s
   await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
   await expect(page.locator("main > p").first()).toHaveCSS("font-family", /League Gothic\.otf/);
 });
+
+test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
+  await expect(page.getByLabel("--font-serif")).toHaveValue("");
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
+});

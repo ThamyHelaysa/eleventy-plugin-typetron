@@ -12,8 +12,9 @@ panelSheet.replaceSync(`
     border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
   }
   h2 { margin: 0; font: inherit; font-weight: 600; }
+  div { display: grid; gap: 0.5rem; }
   label { display: grid; gap: 0.25rem; }
-  select { font: inherit; }
+  select, button { font: inherit; }
 `);
 
 /** The Token targets: the site's font tokens it gives a value on the root element. */
@@ -113,9 +114,11 @@ class TypetronPanel extends HTMLElement {
     section.append(heading);
     root.append(section);
 
-    const state = loadState();
+    let state = loadState();
     const fonts = await folderFonts();
-    for (const token of siteTokens()) {
+    const tokens = siteTokens();
+
+    const control = (token: string): HTMLLabelElement => {
       const select = document.createElement("select");
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
       const assigned = state.candidates[state.active]!.assignments.find((assignment) => assignment.target.token === token);
@@ -134,8 +137,23 @@ class TypetronPanel extends HTMLElement {
       });
       const label = document.createElement("label");
       label.append(token, select);
-      section.append(label);
-    }
+      return label;
+    };
+
+    // Re-rendering only the Targets keeps focus on Clear.
+    const targets = document.createElement("div");
+    const render = (): void => targets.replaceChildren(...tokens.map(control));
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.textContent = "Clear";
+    clear.addEventListener("click", () => {
+      localStorage.removeItem(storageKey);
+      state = freshState();
+      render();
+      apply(state, fonts);
+    });
+    section.append(targets, clear);
+    render();
     apply(state, fonts);
   }
 }
