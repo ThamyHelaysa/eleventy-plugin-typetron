@@ -73,3 +73,30 @@ test("an Assignment is still applied after navigating to another page and after 
   expect(await violations()).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("an Assignment whose Folder font is no longer listed is shown as missing, skipped and kept", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
+  await page.getByLabel("--font-mono").selectOption("JetBrains Mono.ttf");
+
+  // The folder no longer has InterVariable.woff2.
+  const fontList = "**/__typetron/fonts.json";
+  await page.route(fontList, async (route) => {
+    const fonts: string[] = await (await route.fetch()).json();
+    await route.fulfill({ json: fonts.filter((font) => font !== "InterVariable.woff2") });
+  });
+  await page.reload();
+  await expect(page.getByLabel("--font-serif").locator("option:checked")).toHaveText(
+    "InterVariable.woff2 (missing)",
+  );
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
+  // A change on another Target saves the state again.
+  await page.getByLabel("--font-mono").selectOption("League Gothic.otf");
+
+  // With the font back in the folder, the Assignment applies again.
+  await page.unroute(fontList);
+  await page.reload();
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /League Gothic\.otf/);
+});

@@ -73,12 +73,16 @@ const tokenSheet = new CSSStyleSheet();
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet];
 let faces: FontFace[] = [];
 
-/** Applies the Active candidate's Assignments to the page. */
-function apply(state: State): void {
+/**
+ * Applies the Active candidate's Assignments to the page. One whose Folder
+ * font isn't listed is skipped, but stays in the state.
+ */
+function apply(state: State, fonts: string[]): void {
   for (const face of faces) document.fonts.delete(face);
   faces = [];
   let declarations = "";
   for (const { target, font } of state.candidates[state.active]!.assignments) {
+    if (!fonts.includes(font.folder)) continue;
     // Each Assignment loads its own face, under its own name.
     const family = `${font.folder} (${target.token})`;
     const url = new URL(`fonts/${encodeURIComponent(font.folder)}`, import.meta.url);
@@ -115,6 +119,9 @@ class TypetronPanel extends HTMLElement {
       const select = document.createElement("select");
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
       const assigned = state.candidates[state.active]!.assignments.find((assignment) => assignment.target.token === token);
+      if (assigned && !fonts.includes(assigned.font.folder)) {
+        select.append(option(assigned.font.folder, `${assigned.font.folder} (missing)`));
+      }
       select.value = assigned?.font.folder ?? "";
       select.addEventListener("change", () => {
         const candidate = state.candidates[state.active]!;
@@ -123,13 +130,13 @@ class TypetronPanel extends HTMLElement {
           ? [...others, { target: { token }, font: { folder: select.value } }]
           : others;
         localStorage.setItem(storageKey, JSON.stringify(state));
-        apply(state);
+        apply(state, fonts);
       });
       const label = document.createElement("label");
       label.append(token, select);
       section.append(label);
     }
-    apply(state);
+    apply(state, fonts);
   }
 }
 
