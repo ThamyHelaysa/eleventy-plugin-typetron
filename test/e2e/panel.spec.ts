@@ -50,3 +50,26 @@ test("an Assignment on a Token target changes elements using that token, in shad
   await expect(page.locator("html")).not.toHaveAttribute("style");
   expect(await violations()).toEqual([]);
 });
+
+test("an Assignment is still applied after navigating to another page and after a reload", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${servers.on}/`);
+  await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
+
+  await page.getByRole("link", { name: "Blog" }).click();
+  await page.getByRole("link", { name: "First post" }).click();
+  await componentsReady(page);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(page.getByLabel("--font-serif")).toHaveValue("InterVariable.woff2");
+  expect(await violations()).toEqual([]);
+
+  await page.reload();
+  await componentsReady(page);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(page.getByLabel("--font-serif")).toHaveValue("InterVariable.woff2");
+  expect(await violations()).toEqual([]);
+  expect(errors).toEqual([]);
+});

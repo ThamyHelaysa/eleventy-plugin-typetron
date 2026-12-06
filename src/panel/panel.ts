@@ -53,6 +53,20 @@ function freshState(): State {
   };
 }
 
+// Saved per origin, so it survives navigation, reload and live reload.
+const storageKey = "typetron";
+
+/** The saved state, or a fresh one when there's none or it can't be read. */
+function loadState(): State {
+  try {
+    const state = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    if (Array.isArray(state?.candidates?.[state.active]?.assignments)) return state;
+  } catch {
+    // Not JSON: start over.
+  }
+  return freshState();
+}
+
 // Token targets go in one constructed sheet on the document, `:root` only,
 // with no layer (ADR-0004).
 const tokenSheet = new CSSStyleSheet();
@@ -95,23 +109,27 @@ class TypetronPanel extends HTMLElement {
     section.append(heading);
     root.append(section);
 
-    const state = freshState();
+    const state = loadState();
     const fonts = await folderFonts();
     for (const token of siteTokens()) {
       const select = document.createElement("select");
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
+      const assigned = state.candidates[state.active]!.assignments.find((assignment) => assignment.target.token === token);
+      select.value = assigned?.font.folder ?? "";
       select.addEventListener("change", () => {
         const candidate = state.candidates[state.active]!;
         const others = candidate.assignments.filter((assignment) => assignment.target.token !== token);
         candidate.assignments = select.value
           ? [...others, { target: { token }, font: { folder: select.value } }]
           : others;
+        localStorage.setItem(storageKey, JSON.stringify(state));
         apply(state);
       });
       const label = document.createElement("label");
       label.append(token, select);
       section.append(label);
     }
+    apply(state);
   }
 }
 
