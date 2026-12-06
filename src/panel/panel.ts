@@ -16,8 +16,11 @@ panelSheet.replaceSync(`
   select { font: inherit; }
 `);
 
-/** The site's font tokens: the Token targets. */
-const tokens = ["--font-sans", "--font-serif", "--font-mono"];
+/** The Token targets: the site's font tokens it gives a value on the root element. */
+function siteTokens(): string[] {
+  const root = getComputedStyle(document.documentElement);
+  return ["--font-sans", "--font-serif", "--font-mono"].filter((token) => root.getPropertyValue(token).trim());
+}
 
 /** The Folder fonts, from the font list route next to this script. */
 async function folderFonts(): Promise<string[]> {
@@ -44,7 +47,7 @@ class TypetronPanel extends HTMLElement {
     root.append(section);
 
     const fonts = await folderFonts();
-    for (const token of tokens) {
+    for (const token of siteTokens()) {
       const select = document.createElement("select");
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
       const label = document.createElement("label");

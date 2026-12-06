@@ -10,3 +10,16 @@ test("lists the Folder fonts from the font list route on each Token target", asy
     await expect(page.getByLabel(token).locator("option")).toHaveText(["Site font", ...fonts]);
   }
 });
+
+test("offers a Token target only when the site gives it a value", async ({ page }) => {
+  // As if the site didn't define --font-serif.
+  await page.addInitScript(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(":root { --font-serif: initial; }");
+    document.adoptedStyleSheets = [sheet];
+  });
+  await page.goto(`${servers.on}/`);
+  await expect(page.getByLabel("--font-sans")).toBeVisible();
+  await expect(page.getByLabel("--font-mono")).toBeVisible();
+  await expect(page.getByLabel("--font-serif")).toHaveCount(0);
+});
