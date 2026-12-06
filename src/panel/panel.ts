@@ -12,10 +12,27 @@ panelSheet.replaceSync(`
     border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
   }
   h2 { margin: 0; font: inherit; font-weight: 600; }
+  label { display: grid; gap: 0.25rem; }
+  select { font: inherit; }
 `);
 
+/** The site's font tokens: the Token targets. */
+const tokens = ["--font-sans", "--font-serif", "--font-mono"];
+
+/** The Folder fonts, from the font list route next to this script. */
+async function folderFonts(): Promise<string[]> {
+  return (await fetch(new URL("fonts.json", import.meta.url))).json();
+}
+
+function option(value: string, text = value): HTMLOptionElement {
+  const element = document.createElement("option");
+  element.value = value;
+  element.textContent = text;
+  return element;
+}
+
 class TypetronPanel extends HTMLElement {
-  connectedCallback(): void {
+  async connectedCallback(): Promise<void> {
     if (this.shadowRoot) return;
     const root = this.attachShadow({ mode: "open" });
     root.adoptedStyleSheets = [panelSheet];
@@ -25,6 +42,15 @@ class TypetronPanel extends HTMLElement {
     heading.textContent = "Typetron";
     section.append(heading);
     root.append(section);
+
+    const fonts = await folderFonts();
+    for (const token of tokens) {
+      const select = document.createElement("select");
+      select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
+      const label = document.createElement("label");
+      label.append(token, select);
+      section.append(label);
+    }
   }
 }
 
