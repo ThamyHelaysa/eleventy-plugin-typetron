@@ -1,0 +1,3 @@
+# Inject the panel into the dev-server response, not with a transform
+
+`addTransform` is the usual Eleventy way to add markup to pages, but in `--serve` Eleventy writes every page to the output folder, so the panel's markup would stay in those files after the session and show up in anything that reads the output locally (HTML lint, Lighthouse). Instead, the plugin's dev-server middleware reads the HTML page from the output, injects the panel and returns it, writing nothing. The injection has to respect the site's `pathPrefix`. A test fails if any output file contains `__typetron` or `typetron-panel`.
