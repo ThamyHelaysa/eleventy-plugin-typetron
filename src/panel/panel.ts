@@ -121,7 +121,9 @@ class TypetronPanel extends HTMLElement {
     const control = (token: string): HTMLLabelElement => {
       const select = document.createElement("select");
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
-      const assigned = state.candidates[state.active]!.assignments.find((assignment) => assignment.target.token === token);
+      const assigned = state.candidates[state.active]!.assignments.find(
+        (assignment) => assignment.target.token === token,
+      );
       if (assigned && !fonts.includes(assigned.font.folder)) {
         select.append(option(assigned.font.folder, `${assigned.font.folder} (missing)`));
       }
