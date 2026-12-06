@@ -31,7 +31,7 @@ describe("fontFolder", () => {
   });
 });
 
-describe("plugin while off", () => {
+describe("plugin", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -39,7 +39,7 @@ describe("plugin while off", () => {
   /** An Eleventy config that records every property the plugin reads. */
   function recordingConfig() {
     const touched: PropertyKey[] = [];
-    const config = new Proxy({}, {
+    const config = new Proxy({} as Parameters<typeof typetron>[0], {
       get(_target, key) {
         touched.push(key);
         return () => {};
@@ -54,6 +54,32 @@ describe("plugin while off", () => {
     const { config, touched } = recordingConfig();
     typetron(config);
     expect(touched).toEqual([]);
+  });
+
+  test("turns live reload into a full reload and adds its middleware while on", () => {
+    vi.stubEnv("ELEVENTY_RUN_MODE", "serve");
+    vi.stubEnv("TYPETRON", "/fonts");
+    const setServerOptions = vi.fn();
+    typetron({ setServerOptions });
+    expect(setServerOptions).toHaveBeenCalledExactlyOnceWith({
+      domDiff: false,
+      middleware: [expect.any(Function)],
+    });
+  });
+
+  // Eleventy 3's dev server doesn't catch a failing async middleware, and the
+  // unhandled rejection would end the process.
+  test("answers 500 when the font folder can't be read, without throwing", async () => {
+    vi.stubEnv("ELEVENTY_RUN_MODE", "serve");
+    vi.stubEnv("TYPETRON", "/no/such/folder");
+    const setServerOptions = vi.fn();
+    typetron({ setServerOptions });
+    const [middleware] = setServerOptions.mock.calls[0]![0].middleware;
+    const res = { statusCode: 200, setHeader: vi.fn(), end: vi.fn() };
+    const devServer = { options: { pathPrefix: "/" } };
+    await middleware.call(devServer, { url: "/__typetron/fonts.json", headers: {} }, res, vi.fn());
+    expect(res.statusCode).toBe(500);
+    expect(res.end).toHaveBeenCalledOnce();
   });
 
   test("registers nothing in the dev server without TYPETRON", () => {

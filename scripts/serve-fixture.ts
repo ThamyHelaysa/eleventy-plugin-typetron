@@ -1,13 +1,14 @@
 // Serves test/fixture with Eleventy's dev server, for Playwright and by hand.
 //
-//   node scripts/serve-fixture.ts <port> <on|off>
+//   node scripts/serve-fixture.ts <port> <on|off|prefix>
 //
-// on:  TYPETRON points at test/fixture/fonts.
-// off: TYPETRON is removed, even if your shell has it.
+// on:     TYPETRON points at test/fixture/fonts.
+// off:    TYPETRON is removed, even if your shell has it.
+// prefix: like on, with the site under pathPrefix /prefix/.
 // FIXTURE_ELEVENTY=3 runs Eleventy 3 (the @11ty/eleventy-v3 alias);
 // otherwise Eleventy 4. Each mode writes to its own output folder
-// (_site-on, _site-off), emptied first, so the output check in the e2e
-// tests only ever sees files from this session.
+// (_site-on, _site-off, _site-prefix), emptied first, so the output check in
+// the e2e tests only ever sees files from this session.
 //
 // Needs `pnpm build` first: the fixture loads the plugin from lib/.
 import { spawn } from "node:child_process";
@@ -16,8 +17,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const [port, mode] = process.argv.slice(2);
-if (!port || (mode !== "on" && mode !== "off")) {
-  console.error("usage: node scripts/serve-fixture.ts <port> <on|off>");
+if (!port || (mode !== "on" && mode !== "off" && mode !== "prefix")) {
+  console.error("usage: node scripts/serve-fixture.ts <port> <on|off|prefix>");
   process.exit(2);
 }
 
@@ -30,11 +31,14 @@ rmSync(join(fixture, output), { recursive: true, force: true });
 
 const env = { ...process.env };
 delete env.TYPETRON;
-if (mode === "on") env.TYPETRON = join(fixture, "fonts");
+if (mode !== "off") env.TYPETRON = join(fixture, "fonts");
+
+const args = ["--config=eleventy.config.js", `--output=${output}`, "--serve", `--port=${port}`, "--incremental"];
+if (mode === "prefix") args.push("--pathprefix=/prefix/");
 
 const child = spawn(
   process.execPath,
-  [cmd, "--config=eleventy.config.js", `--output=${output}`, "--serve", `--port=${port}`, "--incremental"],
+  [cmd, ...args],
   { cwd: fixture, env, stdio: "inherit" },
 );
 

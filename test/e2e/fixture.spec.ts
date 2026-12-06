@@ -16,6 +16,7 @@ for (const [mode, origin] of Object.entries(servers)) {
         expect(response?.status()).toBe(200);
         await expect(page.locator("h1")).toBeVisible();
         await componentsReady(page);
+        await expect(page.locator("typetron-panel")).toHaveCount(mode === "on" ? 1 : 0);
 
         expect(await violations()).toEqual([]);
         expect(errors).toEqual([]);

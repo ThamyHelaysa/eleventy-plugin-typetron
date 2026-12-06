@@ -1,5 +1,7 @@
+import { readdir, readFile } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { extname, isAbsolute, join, resolve } from "node:path";
 
 export interface TypetronEnv {
   ELEVENTY_RUN_MODE?: string | undefined;
@@ -23,10 +25,119 @@ export function fontFolder(
   return isAbsolute(raw) ? raw : resolve(raw);
 }
 
+const fontTypes = new Map([
+  [".woff2", "font/woff2"],
+  [".woff", "font/woff"],
+  [".ttf", "font/ttf"],
+  [".otf", "font/otf"],
+]);
+
+/** Font files directly in the folder, sorted. No subfolders, no other files. */
+async function folderFonts(folder: string): Promise<string[]> {
+  const entries = await readdir(folder, { withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && fontTypes.has(extname(entry.name).toLowerCase()))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+/**
+ * Eleventy's dev server, which is `this` in every middleware (Eleventy 3 and 4).
+ * Its own URL-to-file mapping keeps pathPrefix, index.html and traversal
+ * rules identical to the pages it serves itself.
+ */
+interface DevServer {
+  options: { pathPrefix: string; headers?: Record<string, string> };
+  mapUrlToFilePath(url: string): { statusCode: number; filepath?: string };
+}
+
+/** The decoded path segment, or "" when its encoding is malformed. */
+function decode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return "";
+  }
+}
+
+function send(res: ServerResponse, status: number, type: string, body: string | Buffer): void {
+  res.statusCode = status;
+  res.setHeader("Content-Type", type);
+  res.end(body);
+}
+
+/**
+ * Sends the HTML page the dev server would send, with the Panel before
+ * `</body>`. Read from the output, never written back (ADR-0002). Like the
+ * dev server's live reload, skips fetches that aren't navigations.
+ * Returns whether it sent a response.
+ */
+async function page(server: DevServer, req: IncomingMessage, res: ServerResponse, base: string): Promise<boolean> {
+  const mode = req.headers["sec-fetch-mode"];
+  if (req.method !== "GET" || (mode && mode !== "navigate")) return false;
+  const match = server.mapUrlToFilePath(req.url ?? "/");
+  if (match.statusCode !== 200 || !match.filepath?.endsWith(".html")) return false;
+  const html = await readFile(match.filepath, "utf8");
+  const panel = `<typetron-panel></typetron-panel><script type="module" src="${base}panel.js"></script>`;
+  const at = html.lastIndexOf("</body>");
+  for (const [key, value] of Object.entries(server.options.headers ?? {})) res.setHeader(key, value);
+  send(res, 200, "text/html; charset=utf-8", at === -1 ? html + panel : html.slice(0, at) + panel + html.slice(at));
+  return true;
+}
+
+/** Answers the `__typetron/` routes and HTML pages. Returns whether it sent a response. */
+async function respond(
+  server: DevServer,
+  req: IncomingMessage,
+  res: ServerResponse,
+  folder: string,
+  panel: URL,
+): Promise<boolean> {
+  const base = `${server.options.pathPrefix}__typetron/`;
+  const { pathname } = new URL(req.url ?? "/", "http://localhost/");
+  if (!pathname.startsWith(base)) return page(server, req, res, base);
+  const route = pathname.slice(base.length);
+  if (route === "fonts.json") {
+    send(res, 200, "application/json", JSON.stringify(await folderFonts(folder)));
+  } else if (route === "panel.js") {
+    send(res, 200, "text/javascript", await readFile(panel));
+  } else {
+    const name = route.startsWith("fonts/") ? decode(route.slice("fonts/".length)) : "";
+    // Only a listed name is served, so `../`, subfolders and other files never are.
+    if (name && (await folderFonts(folder)).includes(name)) {
+      send(res, 200, fontTypes.get(extname(name).toLowerCase())!, await readFile(join(folder, name)));
+    } else {
+      send(res, 404, "text/plain; charset=utf-8", "Not found");
+    }
+  }
+  return true;
+}
+
+function middleware(folder: string) {
+  const panel = new URL("./panel.js", import.meta.url);
+  return async function typetronMiddleware(
+    this: DevServer,
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: () => void,
+  ): Promise<void> {
+    try {
+      if (await respond(this, req, res, folder, panel)) return;
+    } catch (error) {
+      // Eleventy 3 doesn't catch a failing async middleware: it would end the dev server.
+      return send(res, 500, "text/plain; charset=utf-8", String(error));
+    }
+    next();
+  };
+}
+
 /** Eleventy plugin. Off unless {@link fontFolder} returns a folder. */
-export default function typetron(eleventyConfig: object): void {
-  void eleventyConfig;
+export default function typetron(eleventyConfig: {
+  setServerOptions(options: object): void;
+}): void {
   const folder = fontFolder();
   if (folder === null) return;
-  // Passo 1: font routes, injection into the response, `domDiff: false`.
+  // Full reload: DOM diffing would delete the Panel (ADR-0003). Plugins run
+  // after the site's config, so this wins; the middleware list concatenates.
+  eleventyConfig.setServerOptions({ domDiff: false, middleware: [middleware(folder)] });
 }
