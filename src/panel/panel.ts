@@ -147,7 +147,7 @@ function reach(node: Document | Element): void {
 
 // The elements the inline fallback changed, with the inline values the site
 // had on them, to put back.
-const forced = new Map<HTMLElement | SVGElement, string[][]>();
+const forced = new Map<HTMLElement | SVGElement, (readonly [name: string, value: string, priority: string])[]>();
 const forcedProperties = ["font-family", "font-weight", "line-height", "letter-spacing"];
 
 /**
@@ -164,7 +164,10 @@ function force(node: Document | Element): void {
       // Another of the sheet's own rules winning is fine.
       if (!element.matches(rule.selectorText) || families.has(getComputedStyle(element).fontFamily)) continue;
       if (!forced.has(element)) {
-        forced.set(element, forcedProperties.map((name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]));
+        forced.set(
+          element,
+          forcedProperties.map((name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const),
+        );
       }
       for (const name of rule.style) style.setProperty(name, rule.style.getPropertyValue(name), "important");
     }
@@ -174,7 +177,7 @@ function force(node: Document | Element): void {
 /** Puts back the site's own inline values wherever the fallback changed them. */
 function release(): void {
   for (const [element, values] of forced) {
-    for (const [name, value, priority] of values) element.style.setProperty(name!, value!, priority);
+    for (const [name, value, priority] of values) element.style.setProperty(name, value, priority);
     if (!element.getAttribute("style")) element.removeAttribute("style");
   }
   forced.clear();
@@ -475,6 +478,8 @@ class TypetronPanel extends HTMLElement {
       if (focused instanceof HTMLInputElement) focused.select();
     };
     render();
+    // Shadow roots adopt the Selector sheet first, or apply would force
+    // inline what the sheet alone wins.
     observer.observe(document, { childList: true, subtree: true });
     reach(document);
     apply(state, fonts);
