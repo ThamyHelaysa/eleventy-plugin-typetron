@@ -184,7 +184,7 @@ test("pressing t cycles the Active candidate in order, back to Site fonts", asyn
   await page.keyboard.press("t");
   await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
   // A modifier the shortcut doesn't name must be off.
-  await page.keyboard.press("Shift+T");
+  await page.keyboard.press("Control+t");
   await page.keyboard.press("Alt+t");
   await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
 });

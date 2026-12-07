@@ -95,7 +95,7 @@ async function sendWithPanel(
   req: IncomingMessage,
   res: ServerResponse,
   base: string,
-  shortcut: string,
+  shortcutAttribute: string,
 ): Promise<boolean> {
   if (req.method !== "GET") return false;
   const match = server.mapUrlToFilePath(req.url ?? "/");
@@ -103,7 +103,9 @@ async function sendWithPanel(
   const html = await readFile(match.filepath, "utf8");
   const bodyEnd = html.lastIndexOf("</body>");
   if (bodyEnd === -1) return false;
-  const markup = `<typetron-panel shortcut="${shortcut}"></typetron-panel><script type="module" src="${base}panel.js"></script>`;
+  const markup =
+    `<typetron-panel shortcut="${shortcutAttribute}"></typetron-panel>` +
+    `<script type="module" src="${base}panel.js"></script>`;
   for (const [key, value] of Object.entries(server.options.headers ?? {})) res.setHeader(key, value);
   send(res, 200, "text/html; charset=utf-8", html.slice(0, bodyEnd) + markup + html.slice(bodyEnd));
   return true;
@@ -116,11 +118,11 @@ async function respond(
   res: ServerResponse,
   folder: string,
   panelScript: URL,
-  shortcut: string,
+  shortcutAttribute: string,
 ): Promise<boolean> {
   const base = `${server.options.pathPrefix}__typetron/`;
   const { pathname } = new URL(req.url ?? "/", "http://localhost/");
-  if (!pathname.startsWith(base)) return sendWithPanel(server, req, res, base, shortcut);
+  if (!pathname.startsWith(base)) return sendWithPanel(server, req, res, base, shortcutAttribute);
   const route = pathname.slice(base.length);
   if (route === "fonts.json") {
     send(res, 200, "application/json", JSON.stringify(await folderFonts(folder)));
@@ -138,10 +140,10 @@ async function respond(
   return true;
 }
 
-function middleware(folder: string, options: Shortcut | false) {
+function middleware(folder: string, shortcut: Shortcut | false) {
   const panelScript = new URL("./panel.js", import.meta.url);
   // JSON in a double-quoted attribute.
-  const shortcut = JSON.stringify(options).replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+  const shortcutAttribute = JSON.stringify(shortcut).replaceAll("&", "&amp;").replaceAll('"', "&quot;");
   return async function typetronMiddleware(
     this: DevServer,
     req: IncomingMessage,
@@ -149,7 +151,7 @@ function middleware(folder: string, options: Shortcut | false) {
     next: () => void,
   ): Promise<void> {
     try {
-      if (await respond(this, req, res, folder, panelScript, shortcut)) return;
+      if (await respond(this, req, res, folder, panelScript, shortcutAttribute)) return;
     } catch (error) {
       // Eleventy 3 doesn't catch a failing async middleware: it would end the dev server.
       return send(res, 500, "text/plain; charset=utf-8", String(error));
@@ -166,7 +168,7 @@ export default function typetron(
   const folder = fontFolder();
   if (folder === null) return;
   // Without key or code, the Panel would match every key press.
-  if (shortcut !== false && !shortcut.key && !shortcut.code) {
+  if (shortcut !== false && !shortcut?.key && !shortcut?.code) {
     throw new TypeError('typetron: `shortcut` needs a `key` or a `code`, or `false` to turn it off.');
   }
   // Full reload: DOM diffing would delete the Panel (ADR-0003). Plugins run

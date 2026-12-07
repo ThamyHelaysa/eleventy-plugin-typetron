@@ -51,11 +51,13 @@ describe("plugin", () => {
     return { config, touched };
   }
 
-  test("registers nothing in a build, even with TYPETRON", () => {
+  test("registers nothing in a build, even with TYPETRON and a shortcut, valid or not", () => {
     vi.stubEnv("ELEVENTY_RUN_MODE", "build");
     vi.stubEnv("TYPETRON", "/fonts");
     const { config, touched } = recordingConfig();
     typetron(config);
+    typetron(config, { shortcut: { key: "k", ctrlKey: true } });
+    typetron(config, { shortcut: {} as never });
     expect(touched).toEqual([]);
   });
 
@@ -114,8 +116,9 @@ describe("plugin", () => {
   });
 
   test("passes a custom shortcut to the Panel, quotes included", async () => {
-    expect(await panelShortcut({ shortcut: { code: "KeyY", altKey: true } })).toEqual({ code: "KeyY", altKey: true });
-    expect(await panelShortcut({ shortcut: { key: '"', ctrlKey: true } })).toEqual({ key: '"', ctrlKey: true });
+    for (const shortcut of [{ code: "KeyY", altKey: true }, { key: '"', ctrlKey: true }]) {
+      expect(await panelShortcut({ shortcut })).toEqual(shortcut);
+    }
   });
 
   test("passes shortcut: false to the Panel, which turns it off", async () => {
@@ -126,7 +129,7 @@ describe("plugin", () => {
   test("rejects a shortcut without key or code while on", () => {
     vi.stubEnv("ELEVENTY_RUN_MODE", "serve");
     vi.stubEnv("TYPETRON", "/fonts");
-    for (const shortcut of [{}, { Key: "t" }, { key: "" }]) {
+    for (const shortcut of [{}, { Key: "t" }, { key: "" }, null]) {
       expect(() => typetron({ setServerOptions: vi.fn() }, { shortcut } as never)).toThrow(/key.*code/);
     }
   });

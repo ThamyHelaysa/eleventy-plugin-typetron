@@ -134,7 +134,9 @@ function matches(event: KeyboardEvent, shortcut: Shortcut): boolean {
 /** Whether a key press lands in a field, looking into open shadow roots. */
 function typing(event: KeyboardEvent): boolean {
   const target = event.composedPath()[0];
-  return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
+  return (
+    target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"))
+  );
 }
 
 /** A Candidate's name as the Panel shows it: never empty, so its button keeps a name. */
@@ -166,8 +168,9 @@ class TypetronPanel extends HTMLElement {
     let state = loadState();
     const fonts = await folderFonts();
     const tokens = siteTokens();
+    const store = (): void => localStorage.setItem(storageKey, JSON.stringify(state));
     const save = (): void => {
-      localStorage.setItem(storageKey, JSON.stringify(state));
+      store();
       apply(state, fonts);
     };
 
@@ -201,8 +204,9 @@ class TypetronPanel extends HTMLElement {
       row.addEventListener("input", () => {
         const others = candidate.assignments.filter((assignment) => assignment.target.token !== token);
         const sizeAdjust = size.valueAsNumber;
+        const font = { folder: select.value };
         candidate.assignments = select.value
-          ? [...others, { target: { token }, font: { folder: select.value }, ...(sizeAdjust > 0 && { sizeAdjust }) }]
+          ? [...others, { target: { token }, font, ...(sizeAdjust > 0 && { sizeAdjust }) }]
           : others;
         size.disabled = !select.value;
         save();
@@ -224,13 +228,18 @@ class TypetronPanel extends HTMLElement {
       save();
       render(`candidate ${state.active}`);
     };
-    const name = (): HTMLLabelElement => {
+    const activate = (index: number): void => {
+      state.active = index;
+      save();
+      render();
+    };
+    const nameField = (): HTMLLabelElement => {
       const input = document.createElement("input");
       input.dataset.focus = "name";
       input.value = state.candidates[state.active]!.name;
       input.addEventListener("input", () => {
         state.candidates[state.active]!.name = input.value;
-        localStorage.setItem(storageKey, JSON.stringify(state));
+        store();
         root.querySelector(`[data-focus="candidate ${state.active}"]`)!.textContent = title(input.value);
       });
       const label = document.createElement("label");
@@ -253,18 +262,16 @@ class TypetronPanel extends HTMLElement {
       list.setAttribute("aria-label", "Candidates");
       list.append(
         ...state.candidates.map((candidate, index) => {
-          const pick = button(title(candidate.name), `candidate ${index}`, () => {
-            state.active = index;
-            save();
-            render();
-          });
-          pick.setAttribute("aria-pressed", String(index === state.active));
-          return pick;
+          const candidateButton = button(title(candidate.name), `candidate ${index}`, () => activate(index));
+          candidateButton.setAttribute("aria-pressed", String(index === state.active));
+          return candidateButton;
         }),
       );
       // Site fonts has no Assignments and can't be removed.
-      const active = state.active === 0 ? [] : [name(), button("Remove candidate", "remove", remove), ...tokens.map(control)];
-      body.replaceChildren(list, button("Add candidate", "add", add), ...active, button("Clear", "clear", clear));
+      const remover = button("Remove candidate", "remove", remove);
+      const controls = state.active === 0 ? [] : [nameField(), remover, ...tokens.map(control)];
+      const adder = button("Add candidate", "add", add);
+      body.replaceChildren(list, adder, ...controls, button("Clear", "clear", clear));
       const focused = focus ? root.querySelector<HTMLElement>(`[data-focus="${focus}"]`) : null;
       focused?.focus();
       if (focused instanceof HTMLInputElement) focused.select();
@@ -281,9 +288,7 @@ class TypetronPanel extends HTMLElement {
       (event) => {
         if (!matches(event, shortcut) || typing(event)) return;
         event.preventDefault();
-        state.active = (state.active + 1) % state.candidates.length;
-        save();
-        render();
+        activate((state.active + 1) % state.candidates.length);
       },
       true,
     );
