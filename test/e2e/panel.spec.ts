@@ -225,6 +225,33 @@ test("a Dropped font is known by its file name: the same name replaces it, and a
   await expect.poll(() => textWidth(bodyText)).toBeCloseTo(jetBrainsWidth, 0);
 });
 
+test("an Assignment whose Dropped font is gone is shown as missing, skipped and kept", async ({ page }) => {
+  const serif = page.getByRole("combobox", { name: "--font-serif" });
+  const mono = page.getByRole("combobox", { name: "--font-mono" });
+  await page.goto(`${servers.on}/`);
+  await dropFiles(page, [droppedGothic]);
+  await serif.selectOption("Dropped Gothic.otf (dropped)");
+  await mono.selectOption("JetBrains Mono.ttf");
+
+  // As if the browser had evicted the bytes. The deletion waits for the
+  // Panel's open connection, which the reload closes.
+  await page.evaluate(async () => {
+    for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name!);
+  });
+  await page.reload();
+  await expect(serif.locator("option:checked")).toHaveText("Dropped Gothic.otf (dropped) (missing)");
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
+  // A change on another Target saves the state again.
+  await mono.selectOption("League Gothic.otf");
+
+  // With the font dropped again, the Assignment applies again.
+  await dropFiles(page, [droppedGothic]);
+  await expect(serif).toHaveValue("Dropped Gothic.otf (dropped)");
+  await expect(serif.locator("option:checked")).toHaveText("Dropped Gothic.otf (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+});
+
 test("a Dropped font and its Assignment survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const fontRequests = recordFontRequests(page);
