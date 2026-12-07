@@ -111,6 +111,13 @@ async function sendWithPanel(
   return true;
 }
 
+/** Why the folder can't be listed, as the Panel shows it. */
+function folderProblem(folder: string, error: NodeJS.ErrnoException): string {
+  return error.code === "ENOENT"
+    ? `The TYPETRON folder ${folder} doesn't exist. Is the path misspelled?`
+    : `Can't read the TYPETRON folder: ${error.message}`;
+}
+
 /** Answers the `__typetron/` routes and HTML pages. Returns whether it sent a response. */
 async function respond(
   server: DevServer,
@@ -125,7 +132,9 @@ async function respond(
   if (!pathname.startsWith(base)) return sendWithPanel(server, req, res, base, shortcutAttribute);
   const route = pathname.slice(base.length);
   if (route === "fonts.json") {
-    send(res, 200, "application/json", JSON.stringify(await folderFonts(folder)));
+    const listed = await folderFonts(folder).catch((error: NodeJS.ErrnoException) => error);
+    if (listed instanceof Error) send(res, 500, "text/plain; charset=utf-8", folderProblem(folder, listed));
+    else send(res, 200, "application/json", JSON.stringify(listed));
   } else if (route === "panel.js") {
     send(res, 200, "text/javascript", await readFile(panelScript));
   } else {

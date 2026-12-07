@@ -551,12 +551,11 @@ test("a TYPETRON folder that can't be read is reported in the Panel, which keeps
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   // What the dev server answers when the folder isn't there.
-  await page.route("**/__typetron/fonts.json", (route) =>
-    route.fulfill({ status: 500, body: "Error: ENOENT: no such file or directory, scandir '/Users/me/Downlods/fonts'" }),
-  );
+  const missing = "The TYPETRON folder /Users/me/Downlods/fonts doesn't exist. Is the path misspelled?";
+  await page.route("**/__typetron/fonts.json", (route) => route.fulfill({ status: 500, body: missing }));
   const problem = page.locator("typetron-panel").getByRole("alert").filter({ hasText: "TYPETRON" });
   await page.goto(`${servers.on}/`);
-  await expect(problem).toContainText("/Users/me/Downlods/fonts");
+  await expect(problem).toHaveText(missing);
   const serif = page.getByRole("combobox", { name: "--font-serif" });
   await expect(serif.locator("option")).toHaveText(["Site font"]);
 
@@ -564,7 +563,7 @@ test("a TYPETRON folder that can't be read is reported in the Panel, which keeps
   await serif.selectOption("Dropped Gothic.otf (dropped)");
   await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
   // A drop's own report doesn't take it away.
-  await expect(problem).toContainText("/Users/me/Downlods/fonts");
+  await expect(problem).toHaveText(missing);
   expect(errors).toEqual([]);
 });
 

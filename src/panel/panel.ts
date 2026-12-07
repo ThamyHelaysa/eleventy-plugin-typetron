@@ -46,7 +46,7 @@ function siteTokens(): string[] {
   return ["--font-sans", "--font-serif", "--font-mono"].filter((token) => root.getPropertyValue(token).trim());
 }
 
-/** The Folder fonts, from the font list route next to this script. Throws the server's error when it can't list them. */
+/** The Folder fonts, from the font list route next to this script. Throws the server's reason when it can't list them. */
 async function folderFonts(): Promise<string[]> {
   const response = await fetch(new URL("fonts.json", import.meta.url));
   if (!response.ok) throw new Error(await response.text());
@@ -400,7 +400,7 @@ class TypetronPanel extends HTMLElement {
       // Its own alert, so a drop's report doesn't replace it.
       const problem = document.createElement("p");
       problem.setAttribute("role", "alert");
-      problem.textContent = `Can't list the fonts in the TYPETRON folder: ${error.message}`;
+      problem.textContent = error.message;
       heading.after(problem);
       return [];
     };
