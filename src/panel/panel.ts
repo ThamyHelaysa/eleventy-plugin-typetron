@@ -14,7 +14,7 @@ panelSheet.replaceSync(`
   h2 { margin: 0; font: inherit; font-weight: 600; }
   div { display: grid; gap: 0.5rem; }
   label { display: grid; gap: 0.25rem; }
-  select, button { font: inherit; }
+  input, select, button { font: inherit; }
   [role="group"] { display: flex; flex-wrap: wrap; gap: 0.25rem; }
   [aria-pressed="true"] { font-weight: 600; }
 `);
@@ -104,6 +104,11 @@ function option(value: string, text = value): HTMLOptionElement {
   return element;
 }
 
+/** A Candidate's name as the Panel shows it: never empty, so its button keeps a name. */
+function title(name: string): string {
+  return name.trim() || "(unnamed)";
+}
+
 function button(text: string, focus: string, onClick: () => void): HTMLButtonElement {
   const element = document.createElement("button");
   element.type = "button";
@@ -156,10 +161,31 @@ class TypetronPanel extends HTMLElement {
     };
 
     const add = (): void => {
-      state.candidates.push({ name: `Candidate ${state.candidates.length}`, assignments: [] });
+      let number = state.candidates.length;
+      while (state.candidates.some((candidate) => candidate.name === `Candidate ${number}`)) number++;
+      state.candidates.push({ name: `Candidate ${number}`, assignments: [] });
       state.active = state.candidates.length - 1;
       save();
-      render();
+      render("name");
+    };
+    const remove = (): void => {
+      state.candidates.splice(state.active, 1);
+      state.active -= 1;
+      save();
+      render(`candidate ${state.active}`);
+    };
+    const name = (): HTMLLabelElement => {
+      const input = document.createElement("input");
+      input.dataset.focus = "name";
+      input.value = state.candidates[state.active]!.name;
+      input.addEventListener("input", () => {
+        state.candidates[state.active]!.name = input.value;
+        localStorage.setItem(storageKey, JSON.stringify(state));
+        root.querySelector(`[data-focus="candidate ${state.active}"]`)!.textContent = title(input.value);
+      });
+      const label = document.createElement("label");
+      label.append("Name", input);
+      return label;
     };
     const clear = (): void => {
       localStorage.removeItem(storageKey);
@@ -177,7 +203,7 @@ class TypetronPanel extends HTMLElement {
       list.setAttribute("aria-label", "Candidates");
       list.append(
         ...state.candidates.map((candidate, index) => {
-          const pick = button(candidate.name, `candidate ${index}`, () => {
+          const pick = button(title(candidate.name), `candidate ${index}`, () => {
             state.active = index;
             save();
             render();
@@ -186,10 +212,12 @@ class TypetronPanel extends HTMLElement {
           return pick;
         }),
       );
-      // Site fonts has no Assignments.
-      const targets = state.active === 0 ? [] : tokens.map(control);
-      body.replaceChildren(list, button("Add candidate", "add", add), ...targets, button("Clear", "clear", clear));
-      if (focus) root.querySelector<HTMLElement>(`[data-focus="${focus}"]`)?.focus();
+      // Site fonts has no Assignments and can't be removed.
+      const active = state.active === 0 ? [] : [name(), button("Remove candidate", "remove", remove), ...tokens.map(control)];
+      body.replaceChildren(list, button("Add candidate", "add", add), ...active, button("Clear", "clear", clear));
+      const focused = focus ? root.querySelector<HTMLElement>(`[data-focus="${focus}"]`) : null;
+      focused?.focus();
+      if (focused instanceof HTMLInputElement) focused.select();
     };
     render();
     apply(state, fonts);

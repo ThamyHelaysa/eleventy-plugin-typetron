@@ -123,6 +123,38 @@ test("clicking a Candidate makes it the Active candidate and the page follows", 
   await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
 });
 
+test("Candidates can be added, renamed and removed; Site fonts stays first and empty", async ({ page }) => {
+  const candidate = (name: string) => page.getByRole("button", { name, exact: true });
+  const candidates = page.getByRole("group", { name: "Candidates" }).getByRole("button");
+  const add = page.getByRole("button", { name: "Add candidate" });
+  const remove = page.getByRole("button", { name: "Remove candidate" });
+  const name = page.getByLabel("Name", { exact: true });
+  await page.goto(`${servers.on}/`);
+  for (let added = 0; added < 3; added++) await add.click();
+  await expect(candidates).toHaveText(["Site fonts", "Candidate 1", "Candidate 2", "Candidate 3", "Candidate 4"]);
+
+  await expect(name).toBeFocused();
+  await name.fill("Pairing");
+  await expect(candidate("Pairing")).toHaveAttribute("aria-pressed", "true");
+  await candidate("Candidate 2").click();
+  await remove.click();
+  await expect(candidates).toHaveText(["Site fonts", "Candidate 1", "Candidate 3", "Pairing"]);
+  await expect(candidate("Candidate 1")).toHaveAttribute("aria-pressed", "true");
+  // A new Candidate never takes a name in use.
+  await add.click();
+  await add.click();
+  await expect(candidates).toHaveText(["Site fonts", "Candidate 1", "Candidate 3", "Pairing", "Candidate 4", "Candidate 5"]);
+
+  await candidate("Site fonts").click();
+  await expect(remove).toHaveCount(0);
+  await expect(name).toHaveCount(0);
+  await expect(page.getByLabel("--font-serif")).toHaveCount(0);
+
+  await page.reload();
+  await expect(candidates).toHaveText(["Site fonts", "Candidate 1", "Candidate 3", "Pairing", "Candidate 4", "Candidate 5"]);
+  await expect(candidate("Site fonts")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
