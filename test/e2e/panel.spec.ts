@@ -470,6 +470,23 @@ test("size-adjust changes the rendered size, and one font can carry two on two T
   await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
 });
 
+test("a variable font on a Token target renders the weight the site asks for, in-between ones too", async ({ page }) => {
+  const h1 = page.locator("h1");
+  await page.goto(`${servers.on}/`);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].every((face) => face.status === "loaded")))
+    .toBe(true);
+  // The site's own weight on the heading, as its theme would set it.
+  const widthAt = async (weight: string) => {
+    await h1.evaluate((element: HTMLElement, weight) => (element.style.fontWeight = weight), weight);
+    return textWidth(h1);
+  };
+  const [at400, at450, at700] = [await widthAt("400"), await widthAt("450"), await widthAt("700")];
+  expect(at450).toBeGreaterThan(at400);
+  expect(at450).toBeLessThan(at700);
+});
+
 test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");

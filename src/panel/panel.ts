@@ -201,10 +201,10 @@ function apply(state: State, fonts: string[]): void {
     const family = `${font.folder} (${"token" in target ? target.token : target.selector})`;
     const url = new URL(`fonts/${encodeURIComponent(font.folder)}`, import.meta.url);
     // A face's weight defaults to 400, and browsers clamp a variable font's
-    // weight to it. The full range lets the weight Adjustment reach any weight
-    // the font has, but a static font then gets no synthetic bold.
-    const weights = "selector" in target && { weight: "1 1000" };
-    const face = new FontFace(family, `url("${url}")`, { sizeAdjust: `${sizeAdjust}%`, ...weights });
+    // weight to it. The full range lets the site's weights and the weight
+    // Adjustment reach any weight the font has, but a static font then gets
+    // no synthetic bold.
+    const face = new FontFace(family, `url("${url}")`, { sizeAdjust: `${sizeAdjust}%`, weight: "1 1000" });
     document.fonts.add(face);
     faces.push(face);
     // CSS.escape's escapes hold in a string too, so quotes, backslashes and
