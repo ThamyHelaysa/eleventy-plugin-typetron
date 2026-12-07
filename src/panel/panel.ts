@@ -2,6 +2,13 @@
 // which the plugin serves at __typetron/panel.js.
 import type { Shortcut } from "../index.ts";
 
+declare global {
+  // Missing from TypeScript's DOM types; Chrome, Firefox and Safari have it.
+  interface FontFaceDescriptors {
+    sizeAdjust?: string;
+  }
+}
+
 // The Panel's own look, in its shadow root: the site's CSS can't reach in and
 // this can't leak out. `all: initial` drops what the host would inherit.
 const panelSheet = new CSSStyleSheet();
@@ -18,6 +25,8 @@ panelSheet.replaceSync(`
   input, select, button { font: inherit; }
   [role="group"] { display: flex; flex-wrap: wrap; gap: 0.25rem; }
   [aria-pressed="true"] { font-weight: 600; }
+  .target { grid-template-columns: 1fr auto; align-items: end; }
+  input[type="number"] { width: 5em; }
 `);
 
 /** The Token targets: the site's font tokens it gives a value on the root element. */
@@ -37,6 +46,8 @@ async function folderFonts(): Promise<string[]> {
 interface Assignment {
   target: { token: string };
   font: { folder: string };
+  /** The face's size-adjust, in percent. */
+  sizeAdjust?: number;
 }
 interface Candidate {
   name: string;
@@ -85,12 +96,13 @@ function apply(state: State, fonts: string[]): void {
   for (const face of faces) document.fonts.delete(face);
   faces = [];
   let declarations = "";
-  for (const { target, font } of state.candidates[state.active]!.assignments) {
+  for (const { target, font, sizeAdjust = 100 } of state.candidates[state.active]!.assignments) {
     if (!fonts.includes(font.folder)) continue;
-    // Each Assignment loads its own face, under its own name.
+    // Each Assignment loads its own face, under its own name, so one font
+    // can carry a different size-adjust on two Targets.
     const family = `${font.folder} (${target.token})`;
     const url = new URL(`fonts/${encodeURIComponent(font.folder)}`, import.meta.url);
-    const face = new FontFace(family, `url("${url}")`);
+    const face = new FontFace(family, `url("${url}")`, { sizeAdjust: `${sizeAdjust}%` });
     document.fonts.add(face);
     faces.push(face);
     declarations += `${target.token}: ${JSON.stringify(family)}; `;
@@ -156,7 +168,7 @@ class TypetronPanel extends HTMLElement {
       apply(state, fonts);
     };
 
-    const control = (token: string): HTMLLabelElement => {
+    const control = (token: string): HTMLDivElement => {
       const candidate = state.candidates[state.active]!;
       const select = document.createElement("select");
       select.dataset.focus = token;
@@ -166,16 +178,33 @@ class TypetronPanel extends HTMLElement {
         select.append(option(assigned.font.folder, `${assigned.font.folder} (missing)`));
       }
       select.value = assigned?.font.folder ?? "";
-      select.addEventListener("change", () => {
+      const size = document.createElement("input");
+      size.type = "number";
+      size.min = "1";
+      size.step = "any";
+      size.placeholder = "100";
+      size.dataset.focus = `${token} size-adjust`;
+      size.setAttribute("aria-label", `${token} size-adjust %`);
+      size.value = String(assigned?.sizeAdjust ?? "");
+      size.disabled = !assigned;
+
+      const row = document.createElement("div");
+      row.className = "target";
+      const fontLabel = document.createElement("label");
+      fontLabel.append(token, select);
+      const sizeLabel = document.createElement("label");
+      sizeLabel.append("size-adjust %", size);
+      row.append(fontLabel, sizeLabel);
+      row.addEventListener("input", () => {
         const others = candidate.assignments.filter((assignment) => assignment.target.token !== token);
+        const sizeAdjust = size.valueAsNumber;
         candidate.assignments = select.value
-          ? [...others, { target: { token }, font: { folder: select.value } }]
+          ? [...others, { target: { token }, font: { folder: select.value }, ...(sizeAdjust > 0 && { sizeAdjust }) }]
           : others;
+        size.disabled = !select.value;
         save();
       });
-      const label = document.createElement("label");
-      label.append(token, select);
-      return label;
+      return row;
     };
 
     const add = (): void => {

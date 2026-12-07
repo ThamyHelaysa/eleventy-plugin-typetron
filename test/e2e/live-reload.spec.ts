@@ -13,12 +13,12 @@ for (const name of ["chromium", "firefox", "webkit"] as const) {
     try {
       const page = await browser.newPage();
       await page.goto(`${servers.on}/blog/`);
-      await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
+      await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
       await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
 
       writeFileSync(template, `${original}\n<p id="live-reload">${name}</p>\n`);
       await expect(page.locator("#live-reload")).toHaveText(name, { timeout: 15_000 });
-      await expect(page.getByLabel("--font-serif")).toHaveValue("InterVariable.woff2");
+      await expect(page.getByRole("combobox", { name: "--font-serif" })).toHaveValue("InterVariable.woff2");
       await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
     } finally {
       await browser.close();
