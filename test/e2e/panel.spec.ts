@@ -346,6 +346,25 @@ test("an Assignment on a Group target changes every element of that Group, in op
   expect(await violations()).toEqual([]);
 });
 
+test("tags and classes found by the Scan become Selector targets in one action", async ({ page }) => {
+  const suggested = page.getByRole("group", { name: "Suggested selectors" });
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await page.evaluate(() => document.querySelector("h1")!.classList.add("md:title"));
+  await scan(page);
+  await expect(suggested.getByRole("button", { name: "Add .meta", exact: true })).toBeVisible();
+  // Not the page's scripts.
+  await expect(suggested.getByRole("button", { name: "Add script", exact: true })).toHaveCount(0);
+
+  // h3 is only inside the fixture card's shadow root; the class needs escaping.
+  for (const selector of ["h3", ".md\\:title"]) {
+    await suggested.getByRole("button", { name: `Add ${selector}`, exact: true }).click();
+    await page.getByRole("combobox", { name: selector, exact: true }).selectOption("League Gothic.otf");
+  }
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+});
+
 test("a Group target applies to that family's elements on other pages, after a reload and when added after load", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await scan(page);

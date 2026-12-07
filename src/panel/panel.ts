@@ -23,7 +23,7 @@ panelSheet.replaceSync(`
     z-index: 2147483647 !important;
   }
   section {
-    display: grid; gap: 0.5rem; padding: 0.75rem; max-height: calc(100vh - 2rem); overflow: auto; box-sizing: border-box;
+    display: grid; gap: 0.5rem; padding: 0.75rem; max-width: 20rem; max-height: calc(100vh - 2rem); overflow: auto; box-sizing: border-box;
     font: 13px/1.4 system-ui, sans-serif; color: #111; background: #fff;
     border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
   }
@@ -533,20 +533,24 @@ class TypetronPanel extends HTMLElement {
           error.textContent = `"${selector}" is not a valid selector.`;
           return;
         }
-        const candidate = state.candidates[state.active]!;
-        candidate.selectors = [...new Set([...(candidate.selectors ?? []), selector])];
-        store();
-        render("selector");
+        addTarget("selectors", selector, "selector");
       });
       return form;
     };
+    /** Adds a Selector or Group target to the Active candidate, once. */
+    const addTarget = (list: "selectors" | "groups", item: string, focus?: string): void => {
+      const candidate = state.candidates[state.active]!;
+      candidate[list] = [...new Set([...(candidate[list] ?? []), item])];
+      store();
+      render(focus);
+    };
     // The last Scan's findings: facts about this page, not saved.
     let found: ReturnType<typeof scanPage> | undefined;
-    const choices = (label: string, items: string[], onPick: (item: string) => void): HTMLDivElement => {
+    const choices = (label: string, list: "selectors" | "groups", items: string[]): HTMLDivElement => {
       const group = document.createElement("div");
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", label);
-      group.append(...items.map((item) => button(`Add ${item}`, `${label} ${item}`, () => onPick(item))));
+      group.append(...items.map((item) => button(`Add ${item}`, `${label} ${item}`, () => addTarget(list, item))));
       return group;
     };
     const scanner = (): HTMLElement[] => [
@@ -555,14 +559,7 @@ class TypetronPanel extends HTMLElement {
         render();
       }),
       ...(found
-        ? [
-            choices("Groups", found.groups, (group) => {
-              const candidate = state.candidates[state.active]!;
-              candidate.groups = [...new Set([...(candidate.groups ?? []), group])];
-              store();
-              render();
-            }),
-          ]
+        ? [choices("Groups", "groups", found.groups), choices("Suggested selectors", "selectors", found.selectors)]
         : []),
     ];
     const clear = async (): Promise<void> => {
