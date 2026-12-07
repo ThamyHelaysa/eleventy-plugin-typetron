@@ -950,11 +950,43 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
   await expect(selectorField).toBeFocused();
 
-  const picker = page.getByLabel("Add font files");
-  for (const control of [button("Add selector"), button("Scan page"), picker]) {
+  const scanButton = button("Scan page");
+  for (const control of [button("Add selector"), scanButton]) {
     await tab();
     await expect(control).toBeFocused();
   }
+  await page.keyboard.press("Enter");
+  await expect(scanButton).toBeFocused();
+  // The first Group is body text's.
+  const firstGroup = page.getByRole("group", { name: "Groups" }).getByRole("button").first();
+  await tab();
+  await expect(firstGroup).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(firstGroup).toBeFocused();
+  // The new Group target's row comes before the Scan.
+  const backTab = () => page.keyboard.press(browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab");
+  await backTab();
+  await backTab();
+  await expect(page.getByRole("button", { name: /^Remove "?Fixture Mono/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /^Remove "?Fixture Mono/ })).toHaveCount(0);
+  await expect(scanButton).toBeFocused();
+
+  /** Tabs forward to a control, past the Scan's findings. */
+  const tabTo = async (control: Locator) => {
+    for (let presses = 0; presses < 40 && !(await control.evaluate((el) => el.matches(":focus"))); presses++) {
+      await tab();
+    }
+    await expect(control).toBeFocused();
+  };
+  const suggestion = page.getByRole("group", { name: "Suggested selectors" }).getByRole("button", { name: "Add body", exact: true });
+  await tabTo(suggestion);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("combobox", { name: "body", exact: true })).toBeVisible();
+  await expect(suggestion).toBeFocused();
+
+  const picker = page.getByLabel("Add font files");
+  await tabTo(picker);
   const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Space");
   await (await chooser).setFiles([droppedGothic]);
