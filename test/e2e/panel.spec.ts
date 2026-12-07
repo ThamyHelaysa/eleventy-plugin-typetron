@@ -630,6 +630,17 @@ test("switching Candidates whose fonts have loaded never shows text without its 
   expect(await unloaded()).toEqual([]);
 });
 
+test("typing a size-adjust never shows text without its face loaded", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await facesLoaded(page);
+
+  const unloaded = await watchFaces(page);
+  await page.getByLabel("--font-serif size-adjust %").pressSequentially("150");
+  await expect.poll(() => page.evaluate(() => [...document.fonts].map((face) => face.sizeAdjust))).toEqual(["150%"]);
+  expect(await unloaded()).toEqual([]);
+});
+
 test("the shortcut does nothing while focus is in a field, in a shadow root too", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await componentsReady(page);
