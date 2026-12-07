@@ -192,6 +192,39 @@ test("a file that isn't a font file, or doesn't load as one, is reported and not
   await expect(report).toHaveCount(0);
 });
 
+test("a Dropped font is known by its file name: the same name replaces it, and a Folder font's name stays the Folder font's", async ({ page, request }) => {
+  const fonts = await (await request.get(`${servers.on}/__typetron/fonts.json`)).json();
+  const fontFile = (name: string) => readFileSync(new URL(`../fixture/fonts/${name}`, import.meta.url));
+  const [serif, mono] = ["--font-serif", "--font-mono"].map((token) => page.getByRole("combobox", { name: token }));
+  // The fixture's --font-sans points at --font-mono, so body text follows it.
+  const bodyText = page.locator("main > p").first();
+  await page.goto(`${servers.on}/`);
+  // What body text measures in each font, from the folder.
+  const widthIn = async (font: string) => {
+    await mono!.selectOption(font);
+    await expect
+      .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
+      .toBe(1);
+    return textWidth(bodyText);
+  };
+  const [gothicWidth, jetBrainsWidth] = [await widthIn("League Gothic.otf"), await widthIn("JetBrains Mono.ttf")];
+
+  await dropFiles(page, [{ name: "InterVariable.woff2", buffer: fontFile("League Gothic.otf") }]);
+  await expect(mono!.locator("option")).toHaveText(["Site font", ...fonts, "InterVariable.woff2 (dropped)"]);
+  await serif!.selectOption("InterVariable.woff2");
+  await mono!.selectOption("InterVariable.woff2 (dropped)");
+  await expect.poll(() => textWidth(bodyText)).toBeCloseTo(gothicWidth, 0);
+
+  await dropFiles(page, [{ name: "InterVariable.woff2", buffer: fontFile("JetBrains Mono.ttf") }]);
+  await expect(mono!.locator("option")).toHaveText(["Site font", ...fonts, "InterVariable.woff2 (dropped)"]);
+  await expect.poll(() => textWidth(bodyText)).toBeCloseTo(jetBrainsWidth, 0);
+  await page.reload();
+  await expect(serif!).toHaveValue("InterVariable.woff2");
+  await expect(mono!).toHaveValue("InterVariable.woff2 (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect.poll(() => textWidth(bodyText)).toBeCloseTo(jetBrainsWidth, 0);
+});
+
 test("a Dropped font and its Assignment survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const fontRequests = recordFontRequests(page);
