@@ -203,6 +203,36 @@ test("the shortcut does nothing while focus is in a field, in a shadow root too"
   await expect(fields[1]!).toHaveValue("t");
 });
 
+/** Serves the home page with the Panel's `shortcut` attribute set to this, as the option would. */
+async function withShortcut(page: Page, shortcut: string): Promise<void> {
+  await page.unroute(`${servers.on}/`);
+  await page.route(`${servers.on}/`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/ shortcut="[^"]*"/, ` shortcut="${shortcut}"`);
+    await route.fulfill({ response, body });
+  });
+}
+
+test("the Panel follows a custom shortcut, and has none with false", async ({ page }) => {
+  const h1 = page.locator("h1");
+  const siteFonts = page.getByRole("button", { name: "Site fonts" });
+  await withShortcut(page, "{&quot;code&quot;:&quot;KeyY&quot;,&quot;altKey&quot;:true}");
+  await page.goto(`${servers.on}/`);
+  await twoCandidates(page);
+  await page.keyboard.press("t");
+  await page.keyboard.press("y");
+  await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
+  await page.keyboard.press("Alt+KeyY");
+  await expect(siteFonts).toHaveAttribute("aria-pressed", "true");
+
+  await withShortcut(page, "false");
+  await page.reload();
+  await expect(siteFonts).toBeVisible();
+  await page.keyboard.press("t");
+  await expect(siteFonts).toHaveAttribute("aria-pressed", "true");
+  await expect(h1).toHaveCSS("font-family", /Fixture Serif/);
+});
+
 test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
