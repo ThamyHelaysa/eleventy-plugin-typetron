@@ -405,9 +405,10 @@ test("a Dropped font is known by its file name: the same name replaces it, and a
   // What body text measures in each font, from the folder.
   const widthIn = async (font: string) => {
     await mono!.selectOption(font);
+    // The previous font's face stays until this one has loaded.
     await expect
-      .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
-      .toBe(1);
+      .poll(() => page.evaluate(() => [...document.fonts].map((face) => face.status === "loaded" && face.family)))
+      .toEqual([expect.stringContaining(font)]);
     return textWidth(bodyText);
   };
   const [gothicWidth, jetBrainsWidth] = [await widthIn("League Gothic.otf"), await widthIn("JetBrains Mono.ttf")];
@@ -633,6 +634,7 @@ test("switching Candidates whose fonts have loaded never shows text without its 
 test("typing a size-adjust never shows text without its face loaded", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
   await facesLoaded(page);
 
   const unloaded = await watchFaces(page);
@@ -768,9 +770,8 @@ test("a variable font on a Token target renders the weight the site asks for, in
   const h1 = page.locator("h1");
   await page.goto(`${servers.on}/`);
   await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
-  await expect
-    .poll(() => page.evaluate(() => [...document.fonts].every((face) => face.status === "loaded")))
-    .toBe(true);
+  await expect(h1).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await facesLoaded(page);
   // The site's own weight on the heading, as its theme would set it.
   const widthAt = async (weight: string) => {
     await h1.evaluate((element: HTMLElement, weight) => (element.style.fontWeight = weight), weight);
