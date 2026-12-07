@@ -13,10 +13,15 @@ declare global {
 }
 
 // The Panel's own look, in its shadow root: the site's CSS can't reach in and
-// this can't leak out. `all: initial` drops what the host would inherit.
+// this can't leak out. `all: initial` drops what the host would inherit, and
+// `!important` here beats even an `!important` rule from outside, like a
+// Selector target `*`.
 const panelSheet = new CSSStyleSheet();
 panelSheet.replaceSync(`
-  :host { all: initial; position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483647; }
+  :host {
+    all: initial !important; position: fixed !important; right: 1rem !important; bottom: 1rem !important;
+    z-index: 2147483647 !important;
+  }
   section {
     display: grid; gap: 0.5rem; padding: 0.75rem; max-height: calc(100vh - 2rem); overflow: auto; box-sizing: border-box;
     font: 13px/1.4 system-ui, sans-serif; color: #111; background: #fff;

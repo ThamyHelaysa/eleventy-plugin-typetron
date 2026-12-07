@@ -557,19 +557,42 @@ for (const route of ["/", "/blog/", "/blog/first-post/"]) {
   });
 }
 
-test("the site's CSS doesn't change the Panel", async ({ page }) => {
+test("the site's CSS and Selector targets don't change the Panel", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   // A font on --font-sans first, so every Panel control is enabled in both measures.
   await page.getByRole("combobox", { name: "--font-sans" }).selectOption("InterVariable.woff2");
-  const panelStyles = () =>
-    page.locator("typetron-panel").evaluate((panel) =>
-      [...panel.shadowRoot!.querySelectorAll("*")].map((element) => {
-        const style = getComputedStyle(element);
-        return [element.tagName, style.fontFamily, style.fontSize, style.color, style.letterSpacing, style.textTransform].join(" ");
-      }),
+  // Each distinct look in the Panel: the Selector targets' rows add more of
+  // the same controls, and nothing else.
+  const panelStyles = async () =>
+    new Set(
+      await page.locator("typetron-panel").evaluate((panel) =>
+        [...panel.shadowRoot!.querySelectorAll("*")].map((element) => {
+          const style = getComputedStyle(element);
+          return [
+            element.tagName,
+            style.fontFamily,
+            style.fontSize,
+            style.fontWeight,
+            style.lineHeight,
+            style.color,
+            style.letterSpacing,
+            style.textTransform,
+          ].join(" ");
+        }),
+      ),
     );
   const before = await panelStyles();
 
+  // Selector targets that match the Panel's element and its element types,
+  // with every Adjustment.
+  for (const selector of ["button, input", "*"]) {
+    await addSelector(page, selector);
+    await page.getByRole("combobox", { name: selector, exact: true }).selectOption("League Gothic.otf");
+    for (const [label, value] of Object.entries({ weight: "900", "line height": "3", "letter spacing em": "0.5" })) {
+      await page.getByRole("spinbutton", { name: `${selector} ${label}` }).fill(value);
+    }
+  }
+  await expect(page.locator("main button")).toHaveCSS("letter-spacing", /px/);
   // The site's fonts change, and it styles body and the Panel's element types.
   await page.getByRole("combobox", { name: "--font-sans" }).selectOption("League Gothic.otf");
   await page.evaluate(() => {
@@ -581,4 +604,5 @@ test("the site's CSS doesn't change the Panel", async ({ page }) => {
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   });
   expect(await panelStyles()).toEqual(before);
+  await expect(page.locator("typetron-panel")).not.toHaveAttribute("style");
 });
