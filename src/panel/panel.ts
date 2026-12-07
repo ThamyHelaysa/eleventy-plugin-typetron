@@ -244,10 +244,9 @@ async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBu
     const family = `${fontName(font)} (${"token" in target ? target.token : target.selector})`;
     const key = `${family} ${sizeAdjust}`;
     const kept = faces.get(key);
-    // A Dropped font replaced under the same name is a new source; a face that
-    // failed gets another try.
+    // A Dropped font replaced under the same name is a new source.
     const face =
-      kept?.from === from && kept.face.status !== "error"
+      kept?.from === from
         ? kept.face
         : // A face's weight defaults to 400, and browsers clamp a variable
           // font's weight to it. The full range lets the site's weights and
