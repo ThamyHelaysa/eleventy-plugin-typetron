@@ -314,7 +314,7 @@ class TypetronPanel extends HTMLElement {
       render();
     };
     // Same name as a Dropped font already there: the new file replaces it.
-    const addFonts = async (files: Iterable<File>): Promise<void> => {
+    const addFonts = async (files: File[]): Promise<void> => {
       const problems: string[] = [];
       for (const file of files) {
         if (!/\.(woff2|woff|ttf|otf)$/i.test(file.name)) {
@@ -341,7 +341,7 @@ class TypetronPanel extends HTMLElement {
       input.accept = ".woff2,.woff,.ttf,.otf";
       input.multiple = true;
       input.dataset.focus = "add fonts";
-      input.addEventListener("change", () => addFonts(input.files!));
+      input.addEventListener("change", () => addFonts([...input.files!]));
       const label = document.createElement("label");
       label.append("Add font files", input);
       return label;
@@ -373,11 +373,12 @@ class TypetronPanel extends HTMLElement {
     render();
     apply(state, fonts, dropped);
 
-    // Only the Panel is a drop zone. Cancelling dragover lets a drop land.
-    this.addEventListener("dragover", (event) => event.preventDefault());
+    // Only the Panel is a drop zone: cancelling dragenter and dragover lets a drop land on it.
+    for (const type of ["dragenter", "dragover"]) this.addEventListener(type, (event) => event.preventDefault());
     this.addEventListener("drop", (event) => {
       event.preventDefault();
-      void addFonts(event.dataTransfer?.files ?? []);
+      // Copied now: a drop's files can't be read once the event is over.
+      void addFonts([...(event.dataTransfer?.files ?? [])]);
     });
 
     // The plugin's `shortcut` option, or `false` when it's off. Capture phase,
