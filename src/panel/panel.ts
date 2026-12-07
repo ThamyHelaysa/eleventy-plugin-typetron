@@ -15,6 +15,8 @@ panelSheet.replaceSync(`
   div { display: grid; gap: 0.5rem; }
   label { display: grid; gap: 0.25rem; }
   select, button { font: inherit; }
+  [role="group"] { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  [aria-pressed="true"] { font-weight: 600; }
 `);
 
 /** The Token targets: the site's font tokens it gives a value on the root element. */
@@ -102,6 +104,15 @@ function option(value: string, text = value): HTMLOptionElement {
   return element;
 }
 
+function button(text: string, focus: string, onClick: () => void): HTMLButtonElement {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = text;
+  element.dataset.focus = focus;
+  element.addEventListener("click", onClick);
+  return element;
+}
+
 class TypetronPanel extends HTMLElement {
   async connectedCallback(): Promise<void> {
     if (this.shadowRoot) return;
@@ -117,44 +128,69 @@ class TypetronPanel extends HTMLElement {
     let state = loadState();
     const fonts = await folderFonts();
     const tokens = siteTokens();
+    const save = (): void => {
+      localStorage.setItem(storageKey, JSON.stringify(state));
+      apply(state, fonts);
+    };
 
     const control = (token: string): HTMLLabelElement => {
+      const candidate = state.candidates[state.active]!;
       const select = document.createElement("select");
+      select.dataset.focus = token;
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
-      const assigned = state.candidates[state.active]!.assignments.find(
-        (assignment) => assignment.target.token === token,
-      );
+      const assigned = candidate.assignments.find((assignment) => assignment.target.token === token);
       if (assigned && !fonts.includes(assigned.font.folder)) {
         select.append(option(assigned.font.folder, `${assigned.font.folder} (missing)`));
       }
       select.value = assigned?.font.folder ?? "";
       select.addEventListener("change", () => {
-        const candidate = state.candidates[state.active]!;
         const others = candidate.assignments.filter((assignment) => assignment.target.token !== token);
         candidate.assignments = select.value
           ? [...others, { target: { token }, font: { folder: select.value } }]
           : others;
-        localStorage.setItem(storageKey, JSON.stringify(state));
-        apply(state, fonts);
+        save();
       });
       const label = document.createElement("label");
       label.append(token, select);
       return label;
     };
 
-    // Re-rendering only the Targets keeps focus on Clear.
-    const targets = document.createElement("div");
-    const render = (): void => targets.replaceChildren(...tokens.map(control));
-    const clear = document.createElement("button");
-    clear.type = "button";
-    clear.textContent = "Clear";
-    clear.addEventListener("click", () => {
+    const add = (): void => {
+      state.candidates.push({ name: `Candidate ${state.candidates.length}`, assignments: [] });
+      state.active = state.candidates.length - 1;
+      save();
+      render();
+    };
+    const clear = (): void => {
       localStorage.removeItem(storageKey);
       state = freshState();
-      render();
       apply(state, fonts);
-    });
-    section.append(targets, clear);
+      render();
+    };
+
+    // Rebuilt on every change of Candidate; focus stays on the same control.
+    const body = document.createElement("div");
+    section.append(body);
+    const render = (focus = (root.activeElement as HTMLElement | null)?.dataset.focus): void => {
+      const list = document.createElement("div");
+      list.setAttribute("role", "group");
+      list.setAttribute("aria-label", "Candidates");
+      list.append(
+        ...state.candidates.map((candidate, index) => {
+          const pick = button(candidate.name, `candidate ${index}`, () => {
+            state.active = index;
+            save();
+            render();
+          });
+          pick.setAttribute("aria-pressed", String(index === state.active));
+          return pick;
+        }),
+      );
+      // Site fonts has no Assignments.
+      const targets = state.active === 0 ? [] : tokens.map(control);
+      body.replaceChildren(list, button("Add candidate", "add", add), ...targets, button("Clear", "clear", clear));
+      if (focus) root.querySelector<HTMLElement>(`[data-focus="${focus}"]`)?.focus();
+    };
     render();
     apply(state, fonts);
   }

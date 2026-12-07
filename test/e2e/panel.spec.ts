@@ -101,6 +101,28 @@ test("an Assignment whose Folder font is no longer listed is shown as missing, s
   await expect(page.locator("main > p").first()).toHaveCSS("font-family", /League Gothic\.otf/);
 });
 
+test("clicking a Candidate makes it the Active candidate and the page follows", async ({ page }) => {
+  const candidate = (name: string) => page.getByRole("button", { name, exact: true });
+  const h1 = page.locator("h1");
+  await page.goto(`${servers.on}/`);
+  await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
+  await page.getByRole("button", { name: "Add candidate" }).click();
+  await expect(candidate("Candidate 2")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("--font-serif")).toHaveValue("");
+  await page.getByLabel("--font-serif").selectOption("League Gothic.otf");
+  await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
+
+  await candidate("Candidate 1").click();
+  await expect(candidate("Candidate 1")).toHaveAttribute("aria-pressed", "true");
+  await expect(candidate("Candidate 2")).toHaveAttribute("aria-pressed", "false");
+  await expect(h1).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(page.getByLabel("--font-serif")).toHaveValue("InterVariable.woff2");
+  await candidate("Site fonts").click();
+  await expect(h1).toHaveCSS("font-family", /Fixture Serif/);
+  await candidate("Candidate 2").click();
+  await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
+});
+
 test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
