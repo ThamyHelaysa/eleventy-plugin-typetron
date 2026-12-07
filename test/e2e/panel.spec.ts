@@ -528,7 +528,39 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(page.getByLabel("--font-sans size-adjust %")).toHaveValue("80");
 
   // The size-adjust of a Target without a font is skipped.
-  for (const control of [serif!, mono!, page.getByRole("textbox", { name: "Selector" }), button("Add selector"), button("Clear")]) {
+  const selectorField = page.getByRole("textbox", { name: "Selector", exact: true });
+  for (const control of [serif!, mono!, selectorField]) {
+    await tab();
+    await expect(control).toBeFocused();
+  }
+  const meta = page.locator("main .meta");
+  const metaFont = page.getByRole("combobox", { name: ".meta", exact: true });
+  await page.keyboard.type(".meta");
+  await page.keyboard.press("Enter");
+  await expect(metaFont).toBeVisible();
+  await expect(selectorField).toBeFocused();
+  for (const control of [button("Add selector"), metaFont]) {
+    await tab();
+    await expect(control).toBeFocused();
+  }
+  await page.keyboard.type("I");
+  await expect(meta).toHaveCSS("font-family", /InterVariable\.woff2/);
+  for (const [label, value] of [["size-adjust %", "90"], ["weight", "450"], ["line height", "2"], ["letter spacing em", "0.25"]]) {
+    await tab();
+    const field = page.getByRole("spinbutton", { name: `.meta ${label}` });
+    await expect(field).toBeFocused();
+    await page.keyboard.type(value!);
+    await expect(field).toHaveValue(value!);
+  }
+  await expect(meta).toHaveCSS("font-weight", "450");
+  await tab();
+  await expect(button("Remove .meta")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(metaFont).toHaveCount(0);
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  await expect(selectorField).toBeFocused();
+
+  for (const control of [button("Add selector"), button("Clear")]) {
     await tab();
     await expect(control).toBeFocused();
   }
