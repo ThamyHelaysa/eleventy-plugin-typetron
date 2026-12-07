@@ -4,7 +4,8 @@
 //
 // on:     TYPETRON points at test/fixture/fonts.
 // off:    TYPETRON is removed, even if your shell has it.
-// prefix: like on, with the site under pathPrefix /prefix/.
+// prefix: like on, with the site under pathPrefix /prefix/ and a custom
+//         shortcut (Alt + the Y key).
 // FIXTURE_ELEVENTY=3 runs Eleventy 3 (the @11ty/eleventy-v3 alias);
 // otherwise Eleventy 4. Each mode writes to its own output folder
 // (_site-on, _site-off, _site-prefix), emptied first, so the output check in
@@ -32,6 +33,7 @@ rmSync(join(fixture, output), { recursive: true, force: true });
 const env = { ...process.env };
 delete env.TYPETRON;
 if (mode !== "off") env.TYPETRON = join(fixture, "fonts");
+if (mode === "prefix") env.FIXTURE_SHORTCUT = JSON.stringify({ code: "KeyY", altKey: true });
 
 const args = ["--config=eleventy.config.js", `--output=${output}`, "--serve", `--port=${port}`, "--incremental"];
 if (mode === "prefix") args.push("--pathprefix=/prefix/");
