@@ -18,7 +18,7 @@ const panelSheet = new CSSStyleSheet();
 panelSheet.replaceSync(`
   :host { all: initial; position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483647; }
   section {
-    display: grid; gap: 0.5rem; padding: 0.75rem;
+    display: grid; gap: 0.5rem; padding: 0.75rem; max-height: calc(100vh - 2rem); overflow: auto; box-sizing: border-box;
     font: 13px/1.4 system-ui, sans-serif; color: #111; background: #fff;
     border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
   }
