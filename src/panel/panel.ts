@@ -1,5 +1,6 @@
 // The Panel, running in the browser. esbuild bundles it into lib/panel.js,
 // which the plugin serves at __typetron/panel.js.
+import type { Shortcut } from "../index.ts";
 
 // The Panel's own look, in its shadow root: the site's CSS can't reach in and
 // this can't leak out. `all: initial` drops what the host would inherit.
@@ -102,6 +103,17 @@ function option(value: string, text = value): HTMLOptionElement {
   element.value = value;
   element.textContent = text;
   return element;
+}
+
+const modifiers = ["altKey", "ctrlKey", "metaKey", "shiftKey"] as const;
+
+/** Whether a key press is the shortcut: a modifier it doesn't name must be off. */
+function matches(event: KeyboardEvent, shortcut: Shortcut): boolean {
+  return (
+    (shortcut.key ?? event.key) === event.key &&
+    (shortcut.code ?? event.code) === event.code &&
+    modifiers.every((modifier) => event[modifier] === Boolean(shortcut[modifier]))
+  );
 }
 
 /** A Candidate's name as the Panel shows it: never empty, so its button keeps a name. */
@@ -221,6 +233,22 @@ class TypetronPanel extends HTMLElement {
     };
     render();
     apply(state, fonts);
+
+    // The plugin's `shortcut` option, or `false` when it's off. Capture phase,
+    // so the site's own key handlers can't swallow it first.
+    const shortcut: Shortcut | false = JSON.parse(this.getAttribute("shortcut") ?? "false");
+    if (!shortcut) return;
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (!matches(event, shortcut)) return;
+        event.preventDefault();
+        state.active = (state.active + 1) % state.candidates.length;
+        save();
+        render();
+      },
+      true,
+    );
   }
 }
 

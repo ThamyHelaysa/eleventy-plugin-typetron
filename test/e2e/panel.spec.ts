@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { servers } from "../../playwright.config.ts";
 import { componentsReady, recordCspViolations } from "./csp.ts";
 
@@ -153,6 +153,34 @@ test("Candidates can be added, renamed and removed; Site fonts stays first and e
   await page.reload();
   await expect(candidates).toHaveText(["Site fonts", "Candidate 1", "Candidate 3", "Pairing", "Candidate 4", "Candidate 5"]);
   await expect(candidate("Site fonts")).toHaveAttribute("aria-pressed", "true");
+});
+
+/** Candidate 1 with InterVariable on --font-serif, Candidate 2 with League Gothic, Candidate 2 active. */
+async function twoCandidates(page: Page): Promise<void> {
+  await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
+  await page.getByRole("button", { name: "Add candidate" }).click();
+  await page.getByLabel("--font-serif").selectOption("League Gothic.otf");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  // Focus out of the Panel's fields, onto the page.
+  await page.locator("h1").click();
+}
+
+test("pressing t cycles the Active candidate in order, back to Site fonts", async ({ page }) => {
+  const h1 = page.locator("h1");
+  await page.goto(`${servers.on}/`);
+  await twoCandidates(page);
+
+  await page.keyboard.press("t");
+  await expect(h1).toHaveCSS("font-family", /Fixture Serif/);
+  await expect(page.getByRole("button", { name: "Site fonts" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("t");
+  await expect(h1).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await page.keyboard.press("t");
+  await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
+  // A modifier the shortcut doesn't name must be off.
+  await page.keyboard.press("Shift+T");
+  await page.keyboard.press("Alt+t");
+  await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
 });
 
 test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
