@@ -7,6 +7,9 @@ declare global {
   interface FontFaceDescriptors {
     sizeAdjust?: string;
   }
+  interface FontFace {
+    sizeAdjust: string;
+  }
 }
 
 // The Panel's own look, in its shadow root: the site's CSS can't reach in and

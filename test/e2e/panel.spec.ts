@@ -51,26 +51,32 @@ test("an Assignment on a Token target changes elements using that token, in shad
   expect(await violations()).toEqual([]);
 });
 
-test("an Assignment is still applied after navigating to another page and after a reload", async ({ page }) => {
+test("Candidates, the Active candidate and size-adjust survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${servers.on}/`);
-  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await twoCandidates(page);
+  await page.getByLabel("Name", { exact: true }).fill("Pairing");
+  await page.getByLabel("--font-serif size-adjust %").fill("120");
 
+  const stillThere = async () => {
+    await componentsReady(page);
+    const candidates = page.getByRole("group", { name: "Candidates" }).getByRole("button");
+    await expect(candidates).toHaveText(["Site fonts", "Candidate 1", "Pairing"]);
+    await expect(page.getByRole("button", { name: "Pairing" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+    await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /League Gothic\.otf/);
+    await expect(page.getByRole("combobox", { name: "--font-serif" })).toHaveValue("League Gothic.otf");
+    await expect(page.getByLabel("--font-serif size-adjust %")).toHaveValue("120");
+    expect(await page.evaluate(() => [...document.fonts].map((face) => face.sizeAdjust))).toEqual(["120%"]);
+    expect(await violations()).toEqual([]);
+  };
   await page.getByRole("link", { name: "Blog" }).click();
   await page.getByRole("link", { name: "First post" }).click();
-  await componentsReady(page);
-  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
-  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /InterVariable\.woff2/);
-  await expect(page.getByRole("combobox", { name: "--font-serif" })).toHaveValue("InterVariable.woff2");
-  expect(await violations()).toEqual([]);
-
+  await stillThere();
   await page.reload();
-  await componentsReady(page);
-  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /InterVariable\.woff2/);
-  await expect(page.getByRole("combobox", { name: "--font-serif" })).toHaveValue("InterVariable.woff2");
-  expect(await violations()).toEqual([]);
+  await stillThere();
   expect(errors).toEqual([]);
 });
 
