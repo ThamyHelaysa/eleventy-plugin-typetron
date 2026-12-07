@@ -675,6 +675,21 @@ test("pressing the shortcut quickly ends on the right Candidate, with its fonts 
   ]);
 });
 
+test("a Folder font that fails to load doesn't hold up the switch, and gets another try", async ({ page }) => {
+  const mono = "**/__typetron/fonts/JetBrains%20Mono.ttf";
+  await page.route(mono, (route) => route.fulfill({ status: 404 }));
+  await page.goto(`${servers.on}/`);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await page.getByRole("combobox", { name: "--font-mono" }).selectOption("JetBrains Mono.ttf");
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+
+  // The font is there again: the next change loads it.
+  await page.unroute(mono);
+  await page.getByLabel("--font-serif size-adjust %").fill("110");
+  await facesLoaded(page);
+});
+
 test("the shortcut does nothing while focus is in a field, in a shadow root too", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await componentsReady(page);
