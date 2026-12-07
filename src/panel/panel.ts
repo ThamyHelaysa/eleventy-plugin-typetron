@@ -1,5 +1,16 @@
 // The Panel, running in the browser. esbuild bundles it into lib/panel.js,
 // which the plugin serves at __typetron/panel.js.
+import type { Shortcut } from "../index.ts";
+
+declare global {
+  // Missing from TypeScript's DOM types; Chrome, Firefox and Safari have it.
+  interface FontFaceDescriptors {
+    sizeAdjust?: string;
+  }
+  interface FontFace {
+    sizeAdjust: string;
+  }
+}
 
 // The Panel's own look, in its shadow root: the site's CSS can't reach in and
 // this can't leak out. `all: initial` drops what the host would inherit.
@@ -14,7 +25,11 @@ panelSheet.replaceSync(`
   h2 { margin: 0; font: inherit; font-weight: 600; }
   div { display: grid; gap: 0.5rem; }
   label { display: grid; gap: 0.25rem; }
-  select, button { font: inherit; }
+  input, select, button { font: inherit; }
+  [role="group"] { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  [aria-pressed="true"] { font-weight: 600; }
+  .target { grid-template-columns: 1fr auto; align-items: end; }
+  input[type="number"] { width: 5em; }
 `);
 
 /** The Token targets: the site's font tokens it gives a value on the root element. */
@@ -34,6 +49,8 @@ async function folderFonts(): Promise<string[]> {
 interface Assignment {
   target: { token: string };
   font: { folder: string };
+  /** The face's size-adjust, in percent. */
+  sizeAdjust?: number;
 }
 interface Candidate {
   name: string;
@@ -82,12 +99,13 @@ function apply(state: State, fonts: string[]): void {
   for (const face of faces) document.fonts.delete(face);
   faces = [];
   let declarations = "";
-  for (const { target, font } of state.candidates[state.active]!.assignments) {
+  for (const { target, font, sizeAdjust = 100 } of state.candidates[state.active]!.assignments) {
     if (!fonts.includes(font.folder)) continue;
-    // Each Assignment loads its own face, under its own name.
+    // Each Assignment loads its own face, under its own name, so one font
+    // can carry a different size-adjust on two Targets.
     const family = `${font.folder} (${target.token})`;
     const url = new URL(`fonts/${encodeURIComponent(font.folder)}`, import.meta.url);
-    const face = new FontFace(family, `url("${url}")`);
+    const face = new FontFace(family, `url("${url}")`, { sizeAdjust: `${sizeAdjust}%` });
     document.fonts.add(face);
     faces.push(face);
     declarations += `${target.token}: ${JSON.stringify(family)}; `;
@@ -99,6 +117,39 @@ function option(value: string, text = value): HTMLOptionElement {
   const element = document.createElement("option");
   element.value = value;
   element.textContent = text;
+  return element;
+}
+
+const modifiers = ["altKey", "ctrlKey", "metaKey", "shiftKey"] as const;
+
+/** Whether a key press is the shortcut: a modifier it doesn't name must be off. */
+function matches(event: KeyboardEvent, shortcut: Shortcut): boolean {
+  return (
+    (shortcut.key ?? event.key) === event.key &&
+    (shortcut.code ?? event.code) === event.code &&
+    modifiers.every((modifier) => event[modifier] === Boolean(shortcut[modifier]))
+  );
+}
+
+/** Whether a key press lands in a field, looking into open shadow roots. */
+function typing(event: KeyboardEvent): boolean {
+  const target = event.composedPath()[0];
+  return (
+    target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"))
+  );
+}
+
+/** A Candidate's name as the Panel shows it: never empty, so its button keeps a name. */
+function title(name: string): string {
+  return name.trim() || "(unnamed)";
+}
+
+function button(text: string, focus: string, onClick: () => void): HTMLButtonElement {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = text;
+  element.dataset.focus = focus;
+  element.addEventListener("click", onClick);
   return element;
 }
 
@@ -117,46 +168,130 @@ class TypetronPanel extends HTMLElement {
     let state = loadState();
     const fonts = await folderFonts();
     const tokens = siteTokens();
+    const store = (): void => localStorage.setItem(storageKey, JSON.stringify(state));
+    const save = (): void => {
+      store();
+      apply(state, fonts);
+    };
 
-    const control = (token: string): HTMLLabelElement => {
+    const control = (token: string): HTMLDivElement => {
+      const candidate = state.candidates[state.active]!;
       const select = document.createElement("select");
+      select.dataset.focus = token;
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
-      const assigned = state.candidates[state.active]!.assignments.find(
-        (assignment) => assignment.target.token === token,
-      );
+      const assigned = candidate.assignments.find((assignment) => assignment.target.token === token);
       if (assigned && !fonts.includes(assigned.font.folder)) {
         select.append(option(assigned.font.folder, `${assigned.font.folder} (missing)`));
       }
       select.value = assigned?.font.folder ?? "";
-      select.addEventListener("change", () => {
-        const candidate = state.candidates[state.active]!;
+      const size = document.createElement("input");
+      size.type = "number";
+      size.min = "1";
+      size.step = "any";
+      size.placeholder = "100";
+      size.dataset.focus = `${token} size-adjust`;
+      size.setAttribute("aria-label", `${token} size-adjust %`);
+      size.value = String(assigned?.sizeAdjust ?? "");
+      size.disabled = !assigned;
+
+      const row = document.createElement("div");
+      row.className = "target";
+      const fontLabel = document.createElement("label");
+      fontLabel.append(token, select);
+      const sizeLabel = document.createElement("label");
+      sizeLabel.append("size-adjust %", size);
+      row.append(fontLabel, sizeLabel);
+      row.addEventListener("input", () => {
         const others = candidate.assignments.filter((assignment) => assignment.target.token !== token);
+        const sizeAdjust = size.valueAsNumber;
+        const font = { folder: select.value };
         candidate.assignments = select.value
-          ? [...others, { target: { token }, font: { folder: select.value } }]
+          ? [...others, { target: { token }, font, ...(sizeAdjust > 0 && { sizeAdjust }) }]
           : others;
-        localStorage.setItem(storageKey, JSON.stringify(state));
-        apply(state, fonts);
+        size.disabled = !select.value;
+        save();
       });
-      const label = document.createElement("label");
-      label.append(token, select);
-      return label;
+      return row;
     };
 
-    // Re-rendering only the Targets keeps focus on Clear.
-    const targets = document.createElement("div");
-    const render = (): void => targets.replaceChildren(...tokens.map(control));
-    const clear = document.createElement("button");
-    clear.type = "button";
-    clear.textContent = "Clear";
-    clear.addEventListener("click", () => {
+    const add = (): void => {
+      let number = state.candidates.length;
+      while (state.candidates.some((candidate) => candidate.name === `Candidate ${number}`)) number++;
+      state.candidates.push({ name: `Candidate ${number}`, assignments: [] });
+      state.active = state.candidates.length - 1;
+      save();
+      render("name");
+    };
+    const remove = (): void => {
+      state.candidates.splice(state.active, 1);
+      state.active -= 1;
+      save();
+      render(`candidate ${state.active}`);
+    };
+    const activate = (index: number): void => {
+      state.active = index;
+      save();
+      render();
+    };
+    const nameField = (): HTMLLabelElement => {
+      const input = document.createElement("input");
+      input.dataset.focus = "name";
+      input.value = state.candidates[state.active]!.name;
+      input.addEventListener("input", () => {
+        state.candidates[state.active]!.name = input.value;
+        store();
+        root.querySelector(`[data-focus="candidate ${state.active}"]`)!.textContent = title(input.value);
+      });
+      const label = document.createElement("label");
+      label.append("Name", input);
+      return label;
+    };
+    const clear = (): void => {
       localStorage.removeItem(storageKey);
       state = freshState();
-      render();
       apply(state, fonts);
-    });
-    section.append(targets, clear);
+      render();
+    };
+
+    // Rebuilt on every change of Candidate; focus stays on the same control.
+    const body = document.createElement("div");
+    section.append(body);
+    const render = (focus = (root.activeElement as HTMLElement | null)?.dataset.focus): void => {
+      const list = document.createElement("div");
+      list.setAttribute("role", "group");
+      list.setAttribute("aria-label", "Candidates");
+      list.append(
+        ...state.candidates.map((candidate, index) => {
+          const candidateButton = button(title(candidate.name), `candidate ${index}`, () => activate(index));
+          candidateButton.setAttribute("aria-pressed", String(index === state.active));
+          return candidateButton;
+        }),
+      );
+      // Site fonts has no Assignments and can't be removed.
+      const remover = button("Remove candidate", "remove", remove);
+      const controls = state.active === 0 ? [] : [nameField(), remover, ...tokens.map(control)];
+      const adder = button("Add candidate", "add", add);
+      body.replaceChildren(list, adder, ...controls, button("Clear", "clear", clear));
+      const focused = focus ? root.querySelector<HTMLElement>(`[data-focus="${focus}"]`) : null;
+      focused?.focus();
+      if (focused instanceof HTMLInputElement) focused.select();
+    };
     render();
     apply(state, fonts);
+
+    // The plugin's `shortcut` option, or `false` when it's off. Capture phase,
+    // so the site's own key handlers can't swallow it first.
+    const shortcut: Shortcut | false = JSON.parse(this.getAttribute("shortcut") ?? "false");
+    if (!shortcut) return;
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (!matches(event, shortcut) || typing(event)) return;
+        event.preventDefault();
+        activate((state.active + 1) % state.candidates.length);
+      },
+      true,
+    );
   }
 }
 

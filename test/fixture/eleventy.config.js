@@ -7,7 +7,9 @@ import { createHash } from "node:crypto";
 import typetron from "../../lib/index.js";
 
 export default function (eleventyConfig) {
-  eleventyConfig.addPlugin(typetron);
+  // The prefix server sets a custom shortcut, to check the option reaches the Panel.
+  const shortcut = process.env.FIXTURE_SHORTCUT;
+  eleventyConfig.addPlugin(typetron, shortcut ? { shortcut: JSON.parse(shortcut) } : {});
   eleventyConfig.addFilter(
     "cspHash",
     (raw) => `'sha256-${createHash("sha256").update(raw).digest("base64")}'`,

@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import typetron, { fontFolder } from "./index.ts";
 
@@ -48,11 +51,13 @@ describe("plugin", () => {
     return { config, touched };
   }
 
-  test("registers nothing in a build, even with TYPETRON", () => {
+  test("registers nothing in a build, even with TYPETRON and a shortcut, valid or not", () => {
     vi.stubEnv("ELEVENTY_RUN_MODE", "build");
     vi.stubEnv("TYPETRON", "/fonts");
     const { config, touched } = recordingConfig();
     typetron(config);
+    typetron(config, { shortcut: { key: "k", ctrlKey: true } });
+    typetron(config, { shortcut: {} as never });
     expect(touched).toEqual([]);
   });
 
@@ -80,6 +85,53 @@ describe("plugin", () => {
     await middleware.call(devServer, { url: "/__typetron/fonts.json", headers: {} }, res, vi.fn());
     expect(res.statusCode).toBe(500);
     expect(res.end).toHaveBeenCalledOnce();
+  });
+
+  /** The `shortcut` the Panel reads from a page the plugin served, as the browser decodes it. */
+  async function panelShortcut(options?: Parameters<typeof typetron>[1]): Promise<unknown> {
+    vi.stubEnv("ELEVENTY_RUN_MODE", "serve");
+    vi.stubEnv("TYPETRON", "/fonts");
+    const setServerOptions = vi.fn();
+    typetron({ setServerOptions }, options);
+    const [middleware] = setServerOptions.mock.calls[0]![0].middleware;
+    const folder = await mkdtemp(join(tmpdir(), "typetron-"));
+    try {
+      const page = join(folder, "index.html");
+      await writeFile(page, "<body></body>");
+      const res = { statusCode: 0, setHeader: vi.fn(), end: vi.fn() };
+      const devServer = {
+        options: { pathPrefix: "/" },
+        mapUrlToFilePath: () => ({ statusCode: 200, filepath: page }),
+      };
+      await middleware.call(devServer, { method: "GET", url: "/", headers: {} }, res, vi.fn());
+      const attribute = String(res.end.mock.calls[0]![0]).match(/<typetron-panel shortcut="([^"]*)">/)![1]!;
+      return JSON.parse(attribute.replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
+    } finally {
+      await rm(folder, { recursive: true });
+    }
+  }
+
+  test("passes the default shortcut, t, to the Panel", async () => {
+    expect(await panelShortcut()).toEqual({ key: "t" });
+  });
+
+  test("passes a custom shortcut to the Panel, quotes included", async () => {
+    for (const shortcut of [{ code: "KeyY", altKey: true }, { key: '"', ctrlKey: true }]) {
+      expect(await panelShortcut({ shortcut })).toEqual(shortcut);
+    }
+  });
+
+  test("passes shortcut: false to the Panel, which turns it off", async () => {
+    expect(await panelShortcut({ shortcut: false })).toBe(false);
+  });
+
+  // Neither would match every key.
+  test("rejects a shortcut without key or code while on", () => {
+    vi.stubEnv("ELEVENTY_RUN_MODE", "serve");
+    vi.stubEnv("TYPETRON", "/fonts");
+    for (const shortcut of [{}, { Key: "t" }, { key: "" }, null]) {
+      expect(() => typetron({ setServerOptions: vi.fn() }, { shortcut } as never)).toThrow(/key.*code/);
+    }
   });
 
   test("registers nothing in the dev server without TYPETRON", () => {

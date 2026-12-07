@@ -3,6 +3,24 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
 
+/**
+ * A keyboard shortcut, shaped like the browser's `KeyboardEvent`: `key` or
+ * `code`, plus the modifiers that must be held. A modifier not given must be off.
+ */
+export interface Shortcut {
+  key?: string;
+  code?: string;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+}
+
+export interface TypetronOptions {
+  /** Cycles the Active candidate. `false` turns it off. Default `{ key: "t" }`. */
+  shortcut?: Shortcut | false;
+}
+
 export interface TypetronEnv {
   ELEVENTY_RUN_MODE?: string | undefined;
   TYPETRON?: string | undefined;
@@ -77,6 +95,7 @@ async function sendWithPanel(
   req: IncomingMessage,
   res: ServerResponse,
   base: string,
+  shortcutAttribute: string,
 ): Promise<boolean> {
   if (req.method !== "GET") return false;
   const match = server.mapUrlToFilePath(req.url ?? "/");
@@ -84,7 +103,9 @@ async function sendWithPanel(
   const html = await readFile(match.filepath, "utf8");
   const bodyEnd = html.lastIndexOf("</body>");
   if (bodyEnd === -1) return false;
-  const markup = `<typetron-panel></typetron-panel><script type="module" src="${base}panel.js"></script>`;
+  const markup =
+    `<typetron-panel shortcut="${shortcutAttribute}"></typetron-panel>` +
+    `<script type="module" src="${base}panel.js"></script>`;
   for (const [key, value] of Object.entries(server.options.headers ?? {})) res.setHeader(key, value);
   send(res, 200, "text/html; charset=utf-8", html.slice(0, bodyEnd) + markup + html.slice(bodyEnd));
   return true;
@@ -97,10 +118,11 @@ async function respond(
   res: ServerResponse,
   folder: string,
   panelScript: URL,
+  shortcutAttribute: string,
 ): Promise<boolean> {
   const base = `${server.options.pathPrefix}__typetron/`;
   const { pathname } = new URL(req.url ?? "/", "http://localhost/");
-  if (!pathname.startsWith(base)) return sendWithPanel(server, req, res, base);
+  if (!pathname.startsWith(base)) return sendWithPanel(server, req, res, base, shortcutAttribute);
   const route = pathname.slice(base.length);
   if (route === "fonts.json") {
     send(res, 200, "application/json", JSON.stringify(await folderFonts(folder)));
@@ -118,8 +140,10 @@ async function respond(
   return true;
 }
 
-function middleware(folder: string) {
+function middleware(folder: string, shortcut: Shortcut | false) {
   const panelScript = new URL("./panel.js", import.meta.url);
+  // JSON in a double-quoted attribute.
+  const shortcutAttribute = JSON.stringify(shortcut).replaceAll("&", "&amp;").replaceAll('"', "&quot;");
   return async function typetronMiddleware(
     this: DevServer,
     req: IncomingMessage,
@@ -127,7 +151,7 @@ function middleware(folder: string) {
     next: () => void,
   ): Promise<void> {
     try {
-      if (await respond(this, req, res, folder, panelScript)) return;
+      if (await respond(this, req, res, folder, panelScript, shortcutAttribute)) return;
     } catch (error) {
       // Eleventy 3 doesn't catch a failing async middleware: it would end the dev server.
       return send(res, 500, "text/plain; charset=utf-8", String(error));
@@ -137,12 +161,17 @@ function middleware(folder: string) {
 }
 
 /** Eleventy plugin. Off unless {@link fontFolder} returns a folder. */
-export default function typetron(eleventyConfig: {
-  setServerOptions(options: object): void;
-}): void {
+export default function typetron(
+  eleventyConfig: { setServerOptions(options: object): void },
+  { shortcut = { key: "t" } }: TypetronOptions = {},
+): void {
   const folder = fontFolder();
   if (folder === null) return;
+  // Without key or code, the Panel would match every key press.
+  if (shortcut !== false && !shortcut?.key && !shortcut?.code) {
+    throw new TypeError('typetron: `shortcut` needs a `key` or a `code`, or `false` to turn it off.');
+  }
   // Full reload: DOM diffing would delete the Panel (ADR-0003). Plugins run
   // after the site's config, so this wins; the middleware list concatenates.
-  eleventyConfig.setServerOptions({ domDiff: false, middleware: [middleware(folder)] });
+  eleventyConfig.setServerOptions({ domDiff: false, middleware: [middleware(folder, shortcut)] });
 }

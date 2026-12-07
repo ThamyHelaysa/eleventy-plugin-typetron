@@ -17,7 +17,9 @@ class FixtureCard extends HTMLElement {
     heading.textContent = this.getAttribute("heading") ?? "Card";
     const body = document.createElement("p");
     body.textContent = "Text inside an open shadow root.";
-    root.append(heading, body);
+    const field = document.createElement("input");
+    field.setAttribute("aria-label", "Field in a shadow root");
+    root.append(heading, body, field);
   }
 }
 

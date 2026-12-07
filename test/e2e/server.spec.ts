@@ -11,8 +11,8 @@ const folderFonts = [
   "Literata Regular.woff",
 ];
 const pages = ["/", "/blog/", "/blog/first-post/"];
-const panelMarkup = (prefix: string) =>
-  `<typetron-panel></typetron-panel><script type="module" src="${prefix}__typetron/panel.js"></script>`;
+const panelMarkup = (prefix: string, shortcut: string) =>
+  `<typetron-panel shortcut="${shortcut}"></typetron-panel><script type="module" src="${prefix}__typetron/panel.js"></script>`;
 
 test.describe("TYPETRON on", () => {
   test("fonts.json lists the font files directly in the folder", async ({ request }) => {
@@ -54,7 +54,7 @@ test.describe("TYPETRON on", () => {
   for (const route of pages) {
     test(`${route} carries the Panel before </body> and the live reload client`, async ({ request }) => {
       const html = await (await request.get(servers.on + route)).text();
-      expect(html).toContain(`${panelMarkup("/")}</body>`);
+      expect(html).toContain(`${panelMarkup("/", "{&quot;key&quot;:&quot;t&quot;}")}</body>`);
       expect(html).toContain("reload-client.js");
     });
   }
@@ -71,9 +71,11 @@ test.describe("TYPETRON on, under pathPrefix /prefix/", () => {
     expect((await request.get(`${new URL(prefixed).origin}/__typetron/fonts.json`)).status()).toBe(404);
   });
 
+  // The prefix server's config sets a custom shortcut: the option reaches the Panel.
   for (const route of pages) {
     test(`${route} carries the Panel with its script under the prefix`, async ({ request }) => {
-      expect(await (await request.get(prefixed + route)).text()).toContain(`${panelMarkup("/prefix/")}</body>`);
+      const shortcut = "{&quot;code&quot;:&quot;KeyY&quot;,&quot;altKey&quot;:true}";
+      expect(await (await request.get(prefixed + route)).text()).toContain(`${panelMarkup("/prefix/", shortcut)}</body>`);
     });
   }
 });
