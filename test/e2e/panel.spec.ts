@@ -568,6 +568,68 @@ test("pressing t cycles the Active candidate in order, back to Site fonts", asyn
   await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
 });
 
+declare global {
+  interface Window {
+    __unloadedFaces: string[];
+  }
+}
+
+/** Resolves once every face in document.fonts has loaded. */
+async function facesLoaded(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].every((face) => face.status === "loaded")))
+    .toBe(true);
+}
+
+/**
+ * From now on, on every animation frame, notes each Panel font the page's
+ * text names that has no face in document.fonts, or one that isn't loaded.
+ * Returns a reader, which waits one more frame.
+ */
+async function watchFaces(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    window.__unloadedFaces = [];
+    const unquoted = (family: string): string => family.replace(/^"(.*)"$/, "$1");
+    const check = (): void => {
+      for (const element of document.querySelectorAll("h1, main > p")) {
+        const family = unquoted(getComputedStyle(element).fontFamily);
+        // The site's own font.
+        if (!/\.(woff2?|ttf|otf)\b/.test(family)) continue;
+        const statuses = [...document.fonts].filter((face) => unquoted(face.family) === family).map((face) => face.status);
+        if (!statuses.length || statuses.some((status) => status !== "loaded")) {
+          window.__unloadedFaces.push(`${family}: ${statuses.join() || "no face"}`);
+        }
+      }
+      requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  });
+  return async () => {
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    return page.evaluate(() => window.__unloadedFaces);
+  };
+}
+
+test("switching Candidates whose fonts have loaded never shows text without its face loaded", async ({ page }) => {
+  const h1 = page.locator("h1");
+  await page.goto(`${servers.on}/`);
+  await twoCandidates(page);
+  await page.getByRole("button", { name: "Candidate 1", exact: true }).click();
+  await expect(h1).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await facesLoaded(page);
+
+  const unloaded = await watchFaces(page);
+  for (const [name, font] of [
+    ["Candidate 2", /League Gothic\.otf/],
+    ["Candidate 1", /InterVariable\.woff2/],
+    ["Candidate 2", /League Gothic\.otf/],
+  ] as const) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(h1).toHaveCSS("font-family", font);
+  }
+  expect(await unloaded()).toEqual([]);
+});
+
 test("the shortcut does nothing while focus is in a field, in a shadow root too", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await componentsReady(page);

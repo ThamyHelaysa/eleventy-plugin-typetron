@@ -139,7 +139,10 @@ function fontDatabase(): Promise<IDBDatabase> {
 const tokenSheet = new CSSStyleSheet();
 const selectorSheet = new CSSStyleSheet();
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet, selectorSheet];
-let faces: FontFace[] = [];
+/** The applied faces, by family and size-adjust, with the source each was made from. */
+let faces = new Map<string, { from: string | ArrayBuffer; face: FontFace }>();
+/** Counts applies, so one a newer apply has overtaken doesn't swap anything in. */
+let applies = 0;
 
 /** A node's elements, and those in open shadow roots under them; never the Panel. */
 function elementsUnder(node: Document | ShadowRoot | Element): Element[] {
@@ -223,14 +226,14 @@ function source(font: Font, fonts: string[], dropped: Map<string, ArrayBuffer>):
 }
 
 /**
- * Applies the Active candidate's Assignments to the page. One whose font
- * isn't there is skipped, but stays in the state.
+ * Applies the Active candidate's Assignments to the page once their faces
+ * have loaded, so text never shows without its face. One whose font isn't
+ * there is skipped, but stays in the state.
  */
-function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>): void {
-  release();
-  for (const face of faces) document.fonts.delete(face);
-  faces = [];
+async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>): Promise<void> {
+  const run = ++applies;
   const candidate = state.candidates[state.active]!;
+  const next = new Map<string, { from: string | ArrayBuffer; face: FontFace }>();
   let declarations = "";
   const rules = new Map<string, Record<string, string>>();
   for (const { target, font, sizeAdjust = 100, weight, lineHeight, letterSpacing } of candidate.assignments) {
@@ -239,13 +242,19 @@ function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>)
     // Each Assignment loads its own face, under its own name, so one font
     // can carry a different size-adjust on two Targets.
     const family = `${fontName(font)} (${"token" in target ? target.token : target.selector})`;
-    // A face's weight defaults to 400, and browsers clamp a variable font's
-    // weight to it. The full range lets the site's weights and the weight
-    // Adjustment reach any weight the font has, but a static font then gets
-    // no synthetic bold.
-    const face = new FontFace(family, from, { sizeAdjust: `${sizeAdjust}%`, weight: "1 1000" });
-    document.fonts.add(face);
-    faces.push(face);
+    const key = `${family} ${sizeAdjust}`;
+    const kept = faces.get(key);
+    // A Dropped font replaced under the same name is a new source; a face that
+    // failed gets another try.
+    const face =
+      kept?.from === from && kept.face.status !== "error"
+        ? kept.face
+        : // A face's weight defaults to 400, and browsers clamp a variable
+          // font's weight to it. The full range lets the site's weights and
+          // the weight Adjustment reach any weight the font has, but a static
+          // font then gets no synthetic bold.
+          new FontFace(family, from, { sizeAdjust: `${sizeAdjust}%`, weight: "1 1000" });
+    next.set(key, { from, face });
     // CSS.escape's escapes hold in a string too, so quotes, backslashes and
     // newlines in a selector or a file name stay text.
     const value = `"${CSS.escape(family)}"`;
@@ -259,6 +268,15 @@ function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>)
       });
     }
   }
+  // Loaded outside document.fonts, so a face that hasn't loaded is never
+  // the one the page uses. One that fails leaves its text on the fallback.
+  await Promise.allSettled([...next.values()].map(({ face }) => face.load()));
+  if (run !== applies) return;
+  // From here on synchronous: the page never paints a half-done swap.
+  release();
+  for (const { face } of faces.values()) document.fonts.delete(face);
+  for (const { face } of next.values()) document.fonts.add(face);
+  faces = next;
   tokenSheet.replaceSync(`:root { ${declarations}}`);
   // In the order the Selector targets were added, so editing one never
   // changes which of two equally specific rules wins.
