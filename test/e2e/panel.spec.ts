@@ -303,6 +303,27 @@ function groupFont(page: Page, family: string): Locator {
   return page.getByRole("combobox", { name: new RegExp(`^${family}$`) });
 }
 
+test("the Scan measures Site fonts, not the Active candidate", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  const siteGroups = await scan(page);
+  // Tokens, a Selector target forced inline, and a Group target.
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await page.getByRole("combobox", { name: "--font-mono" }).selectOption("JetBrains Mono.ttf");
+  await addSelector(page, ".meta");
+  await page.getByRole("combobox", { name: ".meta", exact: true }).selectOption("League Gothic.otf");
+  await addGroup(page, serifFamily);
+  await groupFont(page, serifFamily).selectOption("League Gothic.otf");
+  await expect(page.locator("main .meta")).toHaveAttribute("style", /League Gothic\.otf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+
+  expect(await scan(page)).toEqual(siteGroups);
+  // And the page keeps the Candidate.
+  await expect(page.locator("main .meta")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+});
+
 test("an Assignment on a Group target changes every element of that Group, in open shadow roots too", async ({ page }) => {
   const violations = await recordCspViolations(page);
   await page.goto(`${servers.on}/`);
