@@ -174,7 +174,37 @@ function reach(node: Document | Element): void {
     // Defining a custom element can attach its shadow root with no mutation to see.
     if (element.matches(":not(:defined)")) customElements.whenDefined(element.localName).then(() => reach(element));
   }
-  force(node);
+  mark(node);
+}
+
+/**
+ * Marks each element under a node with its font family as the site ships it,
+ * measured with Typetron's sheets and inline fallback off, for Group rules to
+ * target. Then forces the Selector sheet again.
+ */
+function mark(node: Document | Element): void {
+  release();
+  tokenSheet.disabled = selectorSheet.disabled = true;
+  const elements = elementsUnder(node);
+  // All read before any write, so the browser computes styles once.
+  const families = elements.map((element) => getComputedStyle(element).fontFamily);
+  tokenSheet.disabled = selectorSheet.disabled = false;
+  elements.forEach((element, index) => element.setAttribute("data-typetron", families[index]!));
+  force(document);
+}
+
+/** The Scan: the page's Groups and its tags and classes, in the order they first appear. */
+function scanPage(): { groups: string[]; selectors: string[] } {
+  mark(document);
+  const groups = new Set<string>();
+  const selectors = new Set<string>();
+  for (const element of elementsUnder(document.body)) {
+    if (element.matches("script, style, template, noscript")) continue;
+    groups.add(element.getAttribute("data-typetron")!);
+    selectors.add(element.localName);
+    for (const name of element.classList) selectors.add(`.${CSS.escape(name)}`);
+  }
+  return { groups: [...groups], selectors: [...selectors] };
 }
 
 // The elements the inline fallback changed, with the inline values the site
@@ -492,6 +522,22 @@ class TypetronPanel extends HTMLElement {
       });
       return form;
     };
+    // The last Scan's findings: facts about this page, not saved.
+    let found: ReturnType<typeof scanPage> | undefined;
+    const choices = (label: string, items: string[], onPick: (item: string) => void): HTMLDivElement => {
+      const group = document.createElement("div");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", label);
+      group.append(...items.map((item) => button(`Add ${item}`, `${label} ${item}`, () => onPick(item))));
+      return group;
+    };
+    const scanner = (): HTMLElement[] => [
+      button("Scan page", "scan", () => {
+        found = scanPage();
+        render();
+      }),
+      ...(found ? [choices("Groups", found.groups, () => {})] : []),
+    ];
     const clear = async (): Promise<void> => {
       localStorage.removeItem(storageKey);
       // clear(), not deleteDatabase: that waits for this open connection to close.
@@ -561,6 +607,7 @@ class TypetronPanel extends HTMLElement {
               ...tokens.map((token) => control({ token })),
               selectorField(),
               ...selectors.map((selector) => control({ selector })),
+              ...scanner(),
             ];
       const adder = button("Add candidate", "add", add);
       body.replaceChildren(list, adder, ...controls, picker(), button("Clear", "clear", clear));

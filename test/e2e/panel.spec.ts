@@ -255,6 +255,44 @@ test("an invalid selector is reported in the Panel, which keeps working", async 
   expect(errors).toEqual([]);
 });
 
+/** Runs a Scan from the Panel and returns the Groups it lists, by family. */
+async function scan(page: Page): Promise<string[]> {
+  await page.getByRole("button", { name: "Scan page" }).click();
+  const groups = await page.getByRole("group", { name: "Groups" }).getByRole("button").allTextContents();
+  return groups.map((group) => group.replace(/^Add /, ""));
+}
+
+// Patterns for the fixture's families as the site ships them: Chromium quotes
+// names with spaces, Firefox and WebKit don't.
+const serifFamily = '"?Fixture Serif"?, Georgia, serif';
+const lockedFamily = '"?Fixture Locked"?, monospace';
+
+test("the Scan lists the page's Groups by family, inside open shadow roots too", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  // A family only an open shadow root uses.
+  await page.evaluate(() => {
+    const text = document.createElement("p");
+    text.textContent = "Only in a shadow root.";
+    text.style.fontFamily = '"Shadow Only"';
+    const host = document.createElement("div");
+    host.attachShadow({ mode: "open" }).append(text);
+    document.querySelector("main")!.append(host);
+  });
+  const groups = await scan(page);
+  expect(groups.map((group) => group.replaceAll('"', ""))).toEqual(
+    expect.arrayContaining([
+      "Fixture Mono, ui-monospace, monospace",
+      "Fixture Serif, Georgia, serif",
+      "Fixture Locked, monospace",
+      "Shadow Only",
+    ]),
+  );
+  // Never the Panel's own.
+  expect(groups).not.toContain("system-ui, sans-serif");
+  expect(new Set(groups).size).toBe(groups.length);
+});
+
 test("Candidates, the Active candidate and size-adjust survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const errors: string[] = [];
@@ -765,7 +803,7 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(selectorField).toBeFocused();
 
   const picker = page.getByLabel("Add font files");
-  for (const control of [button("Add selector"), picker]) {
+  for (const control of [button("Add selector"), button("Scan page"), picker]) {
     await tab();
     await expect(control).toBeFocused();
   }
