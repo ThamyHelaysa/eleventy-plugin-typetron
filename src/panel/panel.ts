@@ -114,7 +114,10 @@ const observer = new MutationObserver((records) => {
   }
 });
 
-/** Adopts the Selector sheet in the open shadow roots under a node, now and as they appear. */
+/**
+ * Adopts the Selector sheet in the open shadow roots under a node, now and as
+ * they appear, and forces its rules where the site's beat them.
+ */
 function reach(node: Document | Element): void {
   for (const element of elementsUnder(node)) {
     const { shadowRoot } = element;
@@ -127,6 +130,42 @@ function reach(node: Document | Element): void {
     // Defining a custom element can attach its shadow root with no mutation to see.
     if (element.matches(":not(:defined)")) customElements.whenDefined(element.localName).then(() => reach(element));
   }
+  force(node);
+}
+
+// The elements the inline fallback changed, with the inline values the site
+// had on them, to put back.
+const forced = new Map<HTMLElement | SVGElement, string[][]>();
+const forcedProperties = ["font-family"];
+
+/**
+ * Where the site's `!important` inside a layer still beats the Selector sheet,
+ * sets that rule's declarations inline, `!important`, which wins (ADR-0004).
+ */
+function force(node: Document | Element): void {
+  const rules = [...selectorSheet.cssRules] as CSSStyleRule[];
+  const families = new Set(rules.map((rule) => rule.style.fontFamily));
+  for (const element of elementsUnder(node)) {
+    if (!(element instanceof HTMLElement || element instanceof SVGElement)) continue;
+    const { style } = element;
+    for (const rule of rules) {
+      // Another of the sheet's own rules winning is fine.
+      if (!element.matches(rule.selectorText) || families.has(getComputedStyle(element).fontFamily)) continue;
+      if (!forced.has(element)) {
+        forced.set(element, forcedProperties.map((name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]));
+      }
+      for (const name of rule.style) style.setProperty(name, rule.style.getPropertyValue(name), "important");
+    }
+  }
+}
+
+/** Puts back the site's own inline values wherever the fallback changed them. */
+function release(): void {
+  for (const [element, values] of forced) {
+    for (const [name, value, priority] of values) element.style.setProperty(name!, value!, priority);
+    if (!element.getAttribute("style")) element.removeAttribute("style");
+  }
+  forced.clear();
 }
 
 /**
@@ -134,6 +173,7 @@ function reach(node: Document | Element): void {
  * font isn't listed is skipped, but stays in the state.
  */
 function apply(state: State, fonts: string[]): void {
+  release();
   for (const face of faces) document.fonts.delete(face);
   faces = [];
   const candidate = state.candidates[state.active]!;
@@ -162,6 +202,7 @@ function apply(state: State, fonts: string[]): void {
     const rule = rules.get(selector);
     if (rule) selectorSheet.insertRule(`${selector} { ${rule} }`, selectorSheet.cssRules.length);
   }
+  force(document);
 }
 
 /** Whether text is a selector that stays one rule in the Selector sheet. */

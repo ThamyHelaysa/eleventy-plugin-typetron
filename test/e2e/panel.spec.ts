@@ -100,6 +100,35 @@ test("components added after load get the Selector rule too", async ({ page }) =
   await expect(page.locator("late-card p")).toHaveCSS("font-family", /League Gothic\.otf/);
 });
 
+test("a Selector target wins over the site's layered !important inline, and lets go when it stops applying", async ({ page }) => {
+  const meta = page.locator("main .meta");
+  const inline = () =>
+    meta.evaluate((element: HTMLElement) => [
+      element.style.getPropertyValue("font-family"),
+      element.style.getPropertyPriority("font-family"),
+    ]);
+  await page.goto(`${servers.on}/`);
+  // The site's own inline value, which its layered !important beats.
+  await meta.evaluate((element: HTMLElement) => element.style.setProperty("font-family", '"Site Inline"'));
+  const siteInline = await inline();
+  await addSelector(page, ".meta");
+  const font = page.getByRole("combobox", { name: ".meta", exact: true });
+  await font.selectOption("League Gothic.otf");
+  await expect(meta).toHaveCSS("font-family", /League Gothic\.otf/);
+  expect((await inline())[1]).toBe("important");
+  await font.selectOption("JetBrains Mono.ttf");
+  await expect(meta).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+
+  await page.getByRole("button", { name: "Site fonts" }).click();
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  expect(await inline()).toEqual(siteInline);
+  await page.getByRole("button", { name: "Candidate 1" }).click();
+  await expect(meta).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await font.selectOption("Site font");
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  expect(await inline()).toEqual(siteInline);
+});
+
 test("an invalid selector is reported in the Panel, which keeps working", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
