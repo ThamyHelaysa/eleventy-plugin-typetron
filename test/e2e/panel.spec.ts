@@ -293,6 +293,38 @@ test("the Scan lists the page's Groups by family, inside open shadow roots too",
   expect(new Set(groups).size).toBe(groups.length);
 });
 
+/** Adds the Group of a family (a pattern) found by a Scan as a Group target. */
+async function addGroup(page: Page, family: string): Promise<void> {
+  await page.getByRole("group", { name: "Groups" }).getByRole("button", { name: new RegExp(`^Add ${family}$`) }).click();
+}
+
+/** A Group target's font list. */
+function groupFont(page: Page, family: string): Locator {
+  return page.getByRole("combobox", { name: new RegExp(`^${family}$`) });
+}
+
+test("an Assignment on a Group target changes every element of that Group, in open shadow roots too", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await scan(page);
+  await addGroup(page, serifFamily);
+  await groupFont(page, serifFamily).selectOption("League Gothic.otf");
+
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /League Gothic\.otf/);
+  // Other Groups keep the site's font.
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /Fixture Mono/);
+  await expect(page.locator("fixture-card p")).toHaveCSS("font-family", /Fixture Mono/);
+  // A Selector target wins over a Group target where both match.
+  await addSelector(page, "h1");
+  await page.getByRole("combobox", { name: "h1", exact: true }).selectOption("JetBrains Mono.ttf");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("html")).not.toHaveAttribute("style");
+  expect(await violations()).toEqual([]);
+});
+
 test("Candidates, the Active candidate and size-adjust survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const errors: string[] = [];
