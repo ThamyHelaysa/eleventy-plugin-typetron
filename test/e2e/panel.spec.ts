@@ -167,6 +167,31 @@ test("a font file picked with the Panel's file picker is listed as a Dropped fon
   await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
 });
 
+test("a file that isn't a font file, or doesn't load as one, is reported and not kept", async ({ page }) => {
+  const notes = { name: "Notes.txt", mimeType: "text/plain", buffer: Buffer.from("Not a font.") };
+  const broken = { name: "Broken.otf", mimeType: "font/otf", buffer: Buffer.from("Not a font either.") };
+  const report = page.locator("typetron-panel").getByRole("alert");
+  const options = page.getByRole("combobox", { name: "--font-serif" }).locator("option");
+  const keptOnlyTheFont = async () => {
+    await expect(options.last()).toHaveText("Dropped Gothic.otf (dropped)");
+    await expect(options.filter({ hasText: /Notes|Broken/ })).toHaveCount(0);
+  };
+  await page.goto(`${servers.on}/`);
+  await dropFiles(page, [notes, broken, droppedGothic]);
+  await expect(report).toContainText("Notes.txt");
+  await expect(report).toContainText("Broken.otf");
+  await keptOnlyTheFont();
+  await page.reload();
+  await keptOnlyTheFont();
+
+  await page.getByLabel("Add font files").setInputFiles([broken]);
+  await expect(report).toContainText("Broken.otf");
+  await keptOnlyTheFont();
+  // A font that loads takes the report away.
+  await page.getByLabel("Add font files").setInputFiles([droppedGothic]);
+  await expect(report).toHaveCount(0);
+});
+
 test("a Dropped font and its Assignment survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const fontRequests = recordFontRequests(page);

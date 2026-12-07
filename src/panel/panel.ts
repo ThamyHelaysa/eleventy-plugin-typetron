@@ -23,6 +23,8 @@ panelSheet.replaceSync(`
     border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
   }
   h2 { margin: 0; font: inherit; font-weight: 600; }
+  [role="alert"] { margin: 0; color: #b00020; }
+  [role="alert"]:empty { display: none; }
   div { display: grid; gap: 0.5rem; }
   label { display: grid; gap: 0.25rem; }
   input, select, button { font: inherit; }
@@ -199,7 +201,10 @@ class TypetronPanel extends HTMLElement {
     section.setAttribute("aria-label", "Typetron");
     const heading = document.createElement("h2");
     heading.textContent = "Typetron";
-    section.append(heading);
+    // Outside the part render() rebuilds, so a report is announced once.
+    const report = document.createElement("p");
+    report.setAttribute("role", "alert");
+    section.append(heading, report);
     root.append(section);
 
     let state = loadState();
@@ -308,12 +313,25 @@ class TypetronPanel extends HTMLElement {
       apply(state, fonts, dropped);
       render();
     };
+    // Same name as a Dropped font already there: the new file replaces it.
     const addFonts = async (files: Iterable<File>): Promise<void> => {
+      const problems: string[] = [];
       for (const file of files) {
+        if (!/\.(woff2|woff|ttf|otf)$/i.test(file.name)) {
+          problems.push(`${file.name} isn't a .woff2, .woff, .ttf or .otf file.`);
+          continue;
+        }
         const fileBytes = await file.arrayBuffer();
+        try {
+          await new FontFace("Typetron check", fileBytes).load();
+        } catch {
+          problems.push(`${file.name} doesn't load as a font.`);
+          continue;
+        }
         await write((store) => store.put(fileBytes, file.name));
         dropped.set(file.name, fileBytes);
       }
+      report.textContent = problems.join(" ");
       apply(state, fonts, dropped);
       render();
     };
