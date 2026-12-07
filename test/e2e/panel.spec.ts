@@ -233,12 +233,19 @@ test("an Assignment whose Dropped font is gone is shown as missing, skipped and 
   await serif.selectOption("Dropped Gothic.otf (dropped)");
   await mono.selectOption("JetBrains Mono.ttf");
 
-  // As if the browser had evicted the bytes. The deletion waits for the
-  // Panel's open connection, which the reload closes.
+  // As if the browser had evicted the bytes. Deleted from a page of the same
+  // origin without the Panel, which would hold the database open.
+  await page.goto(`${servers.on}/assets/site.css`);
   await page.evaluate(async () => {
-    for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name!);
+    for (const { name } of await indexedDB.databases()) {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name!);
+        request.onsuccess = resolve;
+        request.onerror = reject;
+      });
+    }
   });
-  await page.reload();
+  await page.goto(`${servers.on}/`);
   await expect(serif.locator("option:checked")).toHaveText("Dropped Gothic.otf (dropped) (missing)");
   await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
   await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
