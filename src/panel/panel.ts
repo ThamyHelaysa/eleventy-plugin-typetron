@@ -1,3 +1,163 @@
-// The panel that runs in the browser. esbuild bundles it into lib/panel.js,
-// which the plugin serves at /__typetron/panel.js (Passo 2).
-export {};
+// The Panel, running in the browser. esbuild bundles it into lib/panel.js,
+// which the plugin serves at __typetron/panel.js.
+
+// The Panel's own look, in its shadow root: the site's CSS can't reach in and
+// this can't leak out. `all: initial` drops what the host would inherit.
+const panelSheet = new CSSStyleSheet();
+panelSheet.replaceSync(`
+  :host { all: initial; position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483647; }
+  section {
+    display: grid; gap: 0.5rem; padding: 0.75rem;
+    font: 13px/1.4 system-ui, sans-serif; color: #111; background: #fff;
+    border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+  }
+  h2 { margin: 0; font: inherit; font-weight: 600; }
+  div { display: grid; gap: 0.5rem; }
+  label { display: grid; gap: 0.25rem; }
+  select, button { font: inherit; }
+`);
+
+/** The Token targets: the site's font tokens it gives a value on the root element. */
+function siteTokens(): string[] {
+  const root = getComputedStyle(document.documentElement);
+  return ["--font-sans", "--font-serif", "--font-mono"].filter((token) => root.getPropertyValue(token).trim());
+}
+
+/** The Folder fonts, from the font list route next to this script. */
+async function folderFonts(): Promise<string[]> {
+  return (await fetch(new URL("fonts.json", import.meta.url))).json();
+}
+
+// The spec's Candidate shape: Site fonts first, then Candidates holding
+// Assignments. Target and font are tagged, so Selector and Group targets and
+// Dropped fonts fit in later without a migration.
+interface Assignment {
+  target: { token: string };
+  font: { folder: string };
+}
+interface Candidate {
+  name: string;
+  assignments: Assignment[];
+}
+interface State {
+  candidates: Candidate[];
+  active: number;
+}
+
+function freshState(): State {
+  return {
+    candidates: [
+      { name: "Site fonts", assignments: [] },
+      { name: "Candidate 1", assignments: [] },
+    ],
+    active: 1,
+  };
+}
+
+// Saved per origin, so it survives navigation, reload and live reload.
+const storageKey = "typetron";
+
+/** The saved state, or a fresh one when there's none or it can't be read. */
+function loadState(): State {
+  try {
+    const state = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    if (Array.isArray(state?.candidates?.[state.active]?.assignments)) return state;
+  } catch {
+    // Not JSON: start over.
+  }
+  return freshState();
+}
+
+// Token targets go in one constructed sheet on the document, `:root` only,
+// with no layer (ADR-0004).
+const tokenSheet = new CSSStyleSheet();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet];
+let faces: FontFace[] = [];
+
+/**
+ * Applies the Active candidate's Assignments to the page. One whose Folder
+ * font isn't listed is skipped, but stays in the state.
+ */
+function apply(state: State, fonts: string[]): void {
+  for (const face of faces) document.fonts.delete(face);
+  faces = [];
+  let declarations = "";
+  for (const { target, font } of state.candidates[state.active]!.assignments) {
+    if (!fonts.includes(font.folder)) continue;
+    // Each Assignment loads its own face, under its own name.
+    const family = `${font.folder} (${target.token})`;
+    const url = new URL(`fonts/${encodeURIComponent(font.folder)}`, import.meta.url);
+    const face = new FontFace(family, `url("${url}")`);
+    document.fonts.add(face);
+    faces.push(face);
+    declarations += `${target.token}: ${JSON.stringify(family)}; `;
+  }
+  tokenSheet.replaceSync(`:root { ${declarations}}`);
+}
+
+function option(value: string, text = value): HTMLOptionElement {
+  const element = document.createElement("option");
+  element.value = value;
+  element.textContent = text;
+  return element;
+}
+
+class TypetronPanel extends HTMLElement {
+  async connectedCallback(): Promise<void> {
+    if (this.shadowRoot) return;
+    const root = this.attachShadow({ mode: "open" });
+    root.adoptedStyleSheets = [panelSheet];
+    const section = document.createElement("section");
+    section.setAttribute("aria-label", "Typetron");
+    const heading = document.createElement("h2");
+    heading.textContent = "Typetron";
+    section.append(heading);
+    root.append(section);
+
+    let state = loadState();
+    const fonts = await folderFonts();
+    const tokens = siteTokens();
+
+    const control = (token: string): HTMLLabelElement => {
+      const select = document.createElement("select");
+      select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
+      const assigned = state.candidates[state.active]!.assignments.find(
+        (assignment) => assignment.target.token === token,
+      );
+      if (assigned && !fonts.includes(assigned.font.folder)) {
+        select.append(option(assigned.font.folder, `${assigned.font.folder} (missing)`));
+      }
+      select.value = assigned?.font.folder ?? "";
+      select.addEventListener("change", () => {
+        const candidate = state.candidates[state.active]!;
+        const others = candidate.assignments.filter((assignment) => assignment.target.token !== token);
+        candidate.assignments = select.value
+          ? [...others, { target: { token }, font: { folder: select.value } }]
+          : others;
+        localStorage.setItem(storageKey, JSON.stringify(state));
+        apply(state, fonts);
+      });
+      const label = document.createElement("label");
+      label.append(token, select);
+      return label;
+    };
+
+    // Re-rendering only the Targets keeps focus on Clear.
+    const targets = document.createElement("div");
+    const render = (): void => targets.replaceChildren(...tokens.map(control));
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.textContent = "Clear";
+    clear.addEventListener("click", () => {
+      localStorage.removeItem(storageKey);
+      state = freshState();
+      render();
+      apply(state, fonts);
+    });
+    section.append(targets, clear);
+    render();
+    apply(state, fonts);
+  }
+}
+
+customElements.define("typetron-panel", TypetronPanel);
