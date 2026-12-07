@@ -22,7 +22,7 @@ TYPETRON=~/Downloads/fonts npm start
 
 - **Turn it on.** To start with Typetron you must first: get your Eleventy site running its dev server (`--serve`), and the `TYPETRON` variable pointing at a folder of your choice.
 - **Nothing is written to your output.** The panel is added to each page in the dev server's response, never to the files in your output folder.
-- **Your fonts stay where they are.** The dev server serves `.woff2`, `.woff`, `.ttf` and `.otf` files from that one folder, under `/__typetron/`. You can also drag a font file onto the panel.
+- **Your fonts stay where they are.** The dev server serves `.woff2`, `.woff`, `.ttf` and `.otf` files from that one folder, under `/__typetron/`. You can also drag a font file onto the panel, or pick one with its file picker; it's kept in your browser (IndexedDB) until you clear it.
 - **Live reload becomes a full reload** while Typetron is on: the plugin turns off the dev server's DOM diffing (`domDiff: false`), which would remove the panel.
 - **Your choices are persisted** across pages and reloads until you clear them.
 
@@ -42,7 +42,7 @@ Typetron never edits your CSP. It works with a strict one, including hash-only `
 
 - `script-src 'self'` (the panel is a script served by your dev server)
 - `connect-src 'self'` (the panel fetches the list of fonts in the folder)
-- `font-src 'self'` (fonts from the folder, and dragged files, load from your own origin)
+- `font-src 'self'` (fonts from the folder load from your own origin; dropped files load from their bytes, with no URL at all)
 
 No `'unsafe-inline'` is needed for styles.
 

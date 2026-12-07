@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { servers } from "../../playwright.config.ts";
 import { componentsReady, recordCspViolations } from "./csp.ts";
@@ -308,6 +309,181 @@ test("an Assignment whose Folder font is no longer listed is shown as missing, s
   await expect(page.locator("main > p").first()).toHaveCSS("font-family", /League Gothic\.otf/);
 });
 
+// Real font bytes under a name the folder doesn't have, so they can't have
+// come from the folder route.
+const droppedGothic = {
+  name: "Dropped Gothic.otf",
+  mimeType: "font/otf",
+  buffer: readFileSync(new URL("../fixture/fonts/League Gothic.otf", import.meta.url)),
+};
+
+/** Drops these files onto the Panel, as dragging them in from the desktop would. */
+async function dropFiles(page: Page, files: { name: string; buffer: Buffer }[]): Promise<void> {
+  await expect(page.getByRole("button", { name: "Clear" })).toBeVisible();
+  const dataTransfer = await page.evaluateHandle((files) => {
+    const transfer = new DataTransfer();
+    for (const { name, base64 } of files) {
+      transfer.items.add(new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name));
+    }
+    return transfer;
+  }, files.map(({ name, buffer }) => ({ name, base64: buffer.toString("base64") })));
+  const panel = page.locator("typetron-panel");
+  for (const type of ["dragenter", "dragover", "drop"]) await panel.dispatchEvent(type, { dataTransfer });
+}
+
+/** Records the URLs the page requests for fonts other than through fonts.json: the folder route, blob: and data:. */
+function recordFontRequests(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    if (/__typetron\/fonts\/|^blob:|^data:/.test(request.url())) urls.push(request.url());
+  });
+  return urls;
+}
+
+test("a font file dropped onto the Panel is listed as a Dropped font and an Assignment with it changes the page", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  const fontRequests = recordFontRequests(page);
+  await page.goto(`${servers.on}/`);
+  await dropFiles(page, [droppedGothic]);
+  for (const token of tokens) {
+    await expect(page.getByRole("combobox", { name: token }).locator("option").last()).toHaveText("Dropped Gothic.otf (dropped)");
+  }
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("Dropped Gothic.otf (dropped)");
+
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
+    .toBe(1);
+  // ADR-0005: the bytes load as they are, with no URL the CSP would block.
+  expect(fontRequests).toEqual([]);
+  expect(await violations()).toEqual([]);
+});
+
+test("a font file picked with the Panel's file picker is listed as a Dropped font too", async ({ page }) => {
+  const picker = page.getByLabel("Add font files");
+  await page.goto(`${servers.on}/`);
+  await expect(picker).toHaveAttribute("accept", ".woff2,.woff,.ttf,.otf");
+  await picker.setInputFiles([droppedGothic]);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("Dropped Gothic.otf (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+});
+
+test("a file that isn't a font file, or doesn't load as one, is reported and not kept", async ({ page }) => {
+  const notes = { name: "Notes.txt", mimeType: "text/plain", buffer: Buffer.from("Not a font.") };
+  const broken = { name: "Broken.otf", mimeType: "font/otf", buffer: Buffer.from("Not a font either.") };
+  const report = page.locator("typetron-panel").getByRole("alert");
+  const options = page.getByRole("combobox", { name: "--font-serif" }).locator("option");
+  const keptOnlyTheFont = async () => {
+    await expect(options.last()).toHaveText("Dropped Gothic.otf (dropped)");
+    await expect(options.filter({ hasText: /Notes|Broken/ })).toHaveCount(0);
+  };
+  await page.goto(`${servers.on}/`);
+  await dropFiles(page, [notes, broken, droppedGothic]);
+  await expect(report).toContainText("Notes.txt");
+  await expect(report).toContainText("Broken.otf");
+  await keptOnlyTheFont();
+  await page.reload();
+  await keptOnlyTheFont();
+
+  await page.getByLabel("Add font files").setInputFiles([broken]);
+  await expect(report).toContainText("Broken.otf");
+  await keptOnlyTheFont();
+  // A font that loads takes the report away.
+  await page.getByLabel("Add font files").setInputFiles([droppedGothic]);
+  await expect(report).toHaveCount(0);
+});
+
+test("a Dropped font is known by its file name: the same name replaces it, and a Folder font's name stays the Folder font's", async ({ page, request }) => {
+  const fonts = await (await request.get(`${servers.on}/__typetron/fonts.json`)).json();
+  const fontFile = (name: string) => readFileSync(new URL(`../fixture/fonts/${name}`, import.meta.url));
+  const [serif, mono] = ["--font-serif", "--font-mono"].map((token) => page.getByRole("combobox", { name: token }));
+  // The fixture's --font-sans points at --font-mono, so body text follows it.
+  const bodyText = page.locator("main > p").first();
+  await page.goto(`${servers.on}/`);
+  // What body text measures in each font, from the folder.
+  const widthIn = async (font: string) => {
+    await mono!.selectOption(font);
+    await expect
+      .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
+      .toBe(1);
+    return textWidth(bodyText);
+  };
+  const [gothicWidth, jetBrainsWidth] = [await widthIn("League Gothic.otf"), await widthIn("JetBrains Mono.ttf")];
+
+  await dropFiles(page, [{ name: "InterVariable.woff2", buffer: fontFile("League Gothic.otf") }]);
+  await expect(mono!.locator("option")).toHaveText(["Site font", ...fonts, "InterVariable.woff2 (dropped)"]);
+  await serif!.selectOption("InterVariable.woff2");
+  await mono!.selectOption("InterVariable.woff2 (dropped)");
+  await expect.poll(() => textWidth(bodyText)).toBeCloseTo(gothicWidth, 0);
+
+  await dropFiles(page, [{ name: "InterVariable.woff2", buffer: fontFile("JetBrains Mono.ttf") }]);
+  await expect(mono!.locator("option")).toHaveText(["Site font", ...fonts, "InterVariable.woff2 (dropped)"]);
+  await expect.poll(() => textWidth(bodyText)).toBeCloseTo(jetBrainsWidth, 0);
+  await page.reload();
+  await expect(serif!).toHaveValue("InterVariable.woff2");
+  await expect(mono!).toHaveValue("InterVariable.woff2 (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect.poll(() => textWidth(bodyText)).toBeCloseTo(jetBrainsWidth, 0);
+});
+
+test("an Assignment whose Dropped font is gone is shown as missing, skipped and kept", async ({ page }) => {
+  const serif = page.getByRole("combobox", { name: "--font-serif" });
+  const mono = page.getByRole("combobox", { name: "--font-mono" });
+  await page.goto(`${servers.on}/`);
+  await dropFiles(page, [droppedGothic]);
+  await serif.selectOption("Dropped Gothic.otf (dropped)");
+  await mono.selectOption("JetBrains Mono.ttf");
+
+  // As if the browser had evicted the bytes. Deleted from a page of the same
+  // origin without the Panel, which would hold the database open.
+  await page.goto(`${servers.on}/assets/site.css`);
+  await page.evaluate(async () => {
+    for (const { name } of await indexedDB.databases()) {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name!);
+        request.onsuccess = resolve;
+        request.onerror = reject;
+      });
+    }
+  });
+  await page.goto(`${servers.on}/`);
+  await expect(serif.locator("option:checked")).toHaveText("Dropped Gothic.otf (dropped) (missing)");
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
+  // A change on another Target saves the state again.
+  await mono.selectOption("League Gothic.otf");
+
+  // With the font dropped again, the Assignment applies again.
+  await dropFiles(page, [droppedGothic]);
+  await expect(serif).toHaveValue("Dropped Gothic.otf (dropped)");
+  await expect(serif.locator("option:checked")).toHaveText("Dropped Gothic.otf (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+});
+
+test("a Dropped font and its Assignment survive navigation and reload", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  const fontRequests = recordFontRequests(page);
+  await page.goto(`${servers.on}/`);
+  await dropFiles(page, [droppedGothic]);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("Dropped Gothic.otf (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+
+  const stillThere = async () => {
+    await expect(page.getByRole("combobox", { name: "--font-mono" }).locator("option").last()).toHaveText("Dropped Gothic.otf (dropped)");
+    await expect(page.getByRole("combobox", { name: "--font-serif" })).toHaveValue("Dropped Gothic.otf (dropped)");
+    await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+    await expect
+      .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
+      .toBe(1);
+  };
+  await page.getByRole("link", { name: "Blog" }).click();
+  await stillThere();
+  await page.reload();
+  await stillThere();
+  expect(fontRequests).toEqual([]);
+  expect(await violations()).toEqual([]);
+});
+
 test("clicking a Candidate makes it the Active candidate and the page follows", async ({ page }) => {
   const candidate = (name: string) => page.getByRole("button", { name, exact: true });
   const h1 = page.locator("h1");
@@ -487,15 +663,24 @@ test("a variable font on a Token target renders the weight the site asks for, in
   expect(at450).toBeLessThan(at700);
 });
 
-test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
+test("Clear removes all saved state and Dropped fonts, and the page goes back to Site fonts", async ({ page, request }) => {
+  const fonts = await (await request.get(`${servers.on}/__typetron/fonts.json`)).json();
+  const serif = page.getByRole("combobox", { name: "--font-serif" });
   await page.goto(`${servers.on}/`);
-  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await dropFiles(page, [droppedGothic]);
+  await serif.selectOption("InterVariable.woff2");
+  await page.getByRole("combobox", { name: "--font-mono" }).selectOption("Dropped Gothic.otf (dropped)");
   await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /Dropped Gothic\.otf/);
 
   await page.getByRole("button", { name: "Clear" }).click();
   await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
-  await expect(page.getByRole("combobox", { name: "--font-serif" })).toHaveValue("");
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /Fixture Mono/);
+  await expect(serif).toHaveValue("");
+  await expect(serif.locator("option")).toHaveText(["Site font", ...fonts]);
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  await page.reload();
+  await expect(serif.locator("option")).toHaveText(["Site font", ...fonts]);
 });
 
 test("every Panel control can be reached and used from the keyboard", async ({ page, browserName }) => {
@@ -577,10 +762,18 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
   await expect(selectorField).toBeFocused();
 
-  for (const control of [button("Add selector"), button("Clear")]) {
+  const picker = page.getByLabel("Add font files");
+  for (const control of [button("Add selector"), picker]) {
     await tab();
     await expect(control).toBeFocused();
   }
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Space");
+  await (await chooser).setFiles([droppedGothic]);
+  await expect(mono!.locator("option").last()).toHaveText("Dropped Gothic.otf (dropped)");
+  await expect(picker).toBeFocused();
+  await tab();
+  await expect(button("Clear")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(bodyText).toHaveCSS("font-family", /Fixture Mono/);
   await expect(button("Clear")).toBeFocused();
