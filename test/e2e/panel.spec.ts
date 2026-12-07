@@ -325,6 +325,52 @@ test("an Assignment on a Group target changes every element of that Group, in op
   expect(await violations()).toEqual([]);
 });
 
+test("a Group target applies to that family's elements on other pages, after a reload and when added after load", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await scan(page);
+  await addGroup(page, serifFamily);
+  await groupFont(page, serifFamily).selectOption("League Gothic.otf");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+
+  await page.getByRole("link", { name: "Blog" }).click();
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await page.getByRole("link", { name: "First post" }).click();
+  await page.reload();
+  await componentsReady(page);
+  await expect(groupFont(page, serifFamily)).toHaveValue("League Gothic.otf");
+  for (const heading of ["h1", "main h2", "fixture-card h3"]) {
+    await expect(page.locator(heading)).toHaveCSS("font-family", /League Gothic\.otf/);
+  }
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /Fixture Mono/);
+
+  // A heading and a component added after load, and a component whose shadow
+  // root appears when it's defined later.
+  await page.evaluate(async () => {
+    const heading = document.createElement("h2");
+    heading.id = "later-heading";
+    heading.textContent = "Added later";
+    const card = document.createElement("fixture-card");
+    card.id = "later-card";
+    document.querySelector("main")!.append(heading, card, document.createElement("late-heading"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    customElements.define(
+      "late-heading",
+      class extends HTMLElement {
+        connectedCallback() {
+          const text = document.createElement("h3");
+          text.textContent = "Defined after load.";
+          text.style.fontFamily = "var(--font-serif)";
+          this.attachShadow({ mode: "open" }).append(text);
+        }
+      },
+    );
+  });
+  for (const heading of ["#later-heading", "#later-card h3", "late-heading h3"]) {
+    await expect(page.locator(heading)).toHaveCSS("font-family", /League Gothic\.otf/);
+  }
+  await expect(page.locator("#later-card p")).toHaveCSS("font-family", /Fixture Mono/);
+});
+
 test("Candidates, the Active candidate and size-adjust survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const errors: string[] = [];
