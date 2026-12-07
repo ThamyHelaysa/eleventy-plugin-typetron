@@ -344,15 +344,24 @@ test("size-adjust changes the rendered size, and one font can carry two on two T
   await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
 });
 
-test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
+test("Clear removes all saved state and Dropped fonts, and the page goes back to Site fonts", async ({ page, request }) => {
+  const fonts = await (await request.get(`${servers.on}/__typetron/fonts.json`)).json();
+  const serif = page.getByRole("combobox", { name: "--font-serif" });
   await page.goto(`${servers.on}/`);
-  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await dropFiles(page, [droppedGothic]);
+  await serif.selectOption("InterVariable.woff2");
+  await page.getByRole("combobox", { name: "--font-mono" }).selectOption("Dropped Gothic.otf (dropped)");
   await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /Dropped Gothic\.otf/);
 
   await page.getByRole("button", { name: "Clear" }).click();
   await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
-  await expect(page.getByRole("combobox", { name: "--font-serif" })).toHaveValue("");
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /Fixture Mono/);
+  await expect(serif).toHaveValue("");
+  await expect(serif.locator("option")).toHaveText(["Site font", ...fonts]);
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  await page.reload();
+  await expect(serif.locator("option")).toHaveText(["Site font", ...fonts]);
 });
 
 test("every Panel control can be reached and used from the keyboard", async ({ page, browserName }) => {

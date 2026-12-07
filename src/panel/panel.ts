@@ -299,8 +299,11 @@ class TypetronPanel extends HTMLElement {
       label.append("Name", input);
       return label;
     };
-    const clear = (): void => {
+    const clear = async (): Promise<void> => {
       localStorage.removeItem(storageKey);
+      // clear(), not deleteDatabase: that waits for this open connection to close.
+      await write((store) => store.clear());
+      dropped.clear();
       state = freshState();
       apply(state, fonts, dropped);
       render();
