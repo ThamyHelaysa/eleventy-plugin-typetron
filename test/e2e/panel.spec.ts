@@ -547,6 +547,27 @@ test("a font file dropped onto the Panel is listed as a Dropped font and an Assi
   expect(await violations()).toEqual([]);
 });
 
+test("a TYPETRON folder that can't be read is reported in the Panel, which keeps working with Dropped fonts", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  // What the dev server answers when the folder isn't there.
+  await page.route("**/__typetron/fonts.json", (route) =>
+    route.fulfill({ status: 500, body: "Error: ENOENT: no such file or directory, scandir '/Users/me/Downlods/fonts'" }),
+  );
+  const problem = page.locator("typetron-panel").getByRole("alert").filter({ hasText: "TYPETRON" });
+  await page.goto(`${servers.on}/`);
+  await expect(problem).toContainText("/Users/me/Downlods/fonts");
+  const serif = page.getByRole("combobox", { name: "--font-serif" });
+  await expect(serif.locator("option")).toHaveText(["Site font"]);
+
+  await dropFiles(page, [droppedGothic]);
+  await serif.selectOption("Dropped Gothic.otf (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+  // A drop's own report doesn't take it away.
+  await expect(problem).toContainText("/Users/me/Downlods/fonts");
+  expect(errors).toEqual([]);
+});
+
 test("a font file picked with the Panel's file picker is listed as a Dropped font too", async ({ page }) => {
   const picker = page.getByLabel("Add font files");
   await page.goto(`${servers.on}/`);

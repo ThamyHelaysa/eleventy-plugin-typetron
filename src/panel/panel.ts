@@ -46,9 +46,11 @@ function siteTokens(): string[] {
   return ["--font-sans", "--font-serif", "--font-mono"].filter((token) => root.getPropertyValue(token).trim());
 }
 
-/** The Folder fonts, from the font list route next to this script. */
+/** The Folder fonts, from the font list route next to this script. Throws the server's error when it can't list them. */
 async function folderFonts(): Promise<string[]> {
-  return (await fetch(new URL("fonts.json", import.meta.url))).json();
+  const response = await fetch(new URL("fonts.json", import.meta.url));
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
 }
 
 // The spec's Candidate shape: Site fonts first, then Candidates holding
@@ -393,7 +395,16 @@ class TypetronPanel extends HTMLElement {
     root.append(section);
 
     let state = loadState();
-    const [fonts, database] = await Promise.all([folderFonts(), fontDatabase()]);
+    // A wrong TYPETRON folder leaves the Panel working, with Dropped fonts only.
+    const unlisted = (error: Error): string[] => {
+      // Its own alert, so a drop's report doesn't replace it.
+      const problem = document.createElement("p");
+      problem.setAttribute("role", "alert");
+      problem.textContent = `Can't list the fonts in the TYPETRON folder: ${error.message}`;
+      heading.after(problem);
+      return [];
+    };
+    const [fonts, database] = await Promise.all([folderFonts().catch(unlisted), fontDatabase()]);
     // All Dropped fonts' bytes, read once so applying stays synchronous.
     const saved = database.transaction("fonts").objectStore("fonts");
     const [names, bytes] = await Promise.all([settled(saved.getAllKeys()), settled(saved.getAll())]);
