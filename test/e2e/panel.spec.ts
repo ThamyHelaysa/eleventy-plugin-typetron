@@ -155,9 +155,11 @@ test("weight, line height and letter spacing change a Selector target, and weigh
       .toBe(true);
     return textWidth(h1);
   };
-  const [at400, at450, at500] = [await widthAt("400"), await widthAt("450"), await widthAt("500")];
+  // 700, not 500: Chromium on Linux rounds each glyph's advance to whole
+  // pixels, so 450 and 500 can measure the same.
+  const [at400, at450, at700] = [await widthAt("400"), await widthAt("450"), await widthAt("700")];
   expect(at450).toBeGreaterThan(at400);
-  expect(at450).toBeLessThan(at500);
+  expect(at450).toBeLessThan(at700);
 });
 
 test("a Selector target can be removed, and its elements go back to the site's font", async ({ page }) => {
