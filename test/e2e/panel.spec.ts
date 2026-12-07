@@ -178,6 +178,59 @@ test("a Selector target can be removed, and its elements go back to the site's f
   await expect(page.getByRole("combobox", { name: ".meta", exact: true })).toHaveValue("");
 });
 
+test("Selector targets and their Adjustments belong to the Candidate and survive navigation and reload", async ({ page }) => {
+  const meta = page.locator("main .meta");
+  const metaFont = page.getByRole("combobox", { name: ".meta", exact: true });
+  const adjustments = { weight: "450", "line height": "2", "letter spacing em": "0.25" };
+  await page.goto(`${servers.on}/`);
+  await addSelector(page, ".meta");
+  await metaFont.selectOption("InterVariable.woff2");
+  for (const [label, value] of Object.entries(adjustments)) {
+    await page.getByRole("spinbutton", { name: `.meta ${label}` }).fill(value);
+  }
+  // Kept even before it has a font.
+  await addSelector(page, "button, input");
+  await page.getByRole("button", { name: "Add candidate" }).click();
+  await expect(metaFont).toHaveCount(0);
+  await page.getByRole("button", { name: "Candidate 1" }).click();
+
+  const stillThere = async () => {
+    await expect(metaFont).toHaveValue("InterVariable.woff2");
+    for (const [label, value] of Object.entries(adjustments)) {
+      await expect(page.getByRole("spinbutton", { name: `.meta ${label}` })).toHaveValue(value);
+    }
+    await expect(page.getByRole("combobox", { name: "button, input", exact: true })).toHaveValue("");
+    // .meta text is 16px.
+    await expect(meta).toHaveCSS("font-family", /InterVariable\.woff2/);
+    await expect(meta).toHaveCSS("font-weight", "450");
+    await expect(meta).toHaveCSS("line-height", "32px");
+    await expect(meta).toHaveCSS("letter-spacing", "4px");
+  };
+  await page.getByRole("link", { name: "Blog" }).click();
+  await page.getByRole("link", { name: "First post" }).click();
+  await stillThere();
+  await page.reload();
+  await stillThere();
+});
+
+test("state saved before Selector targets existed still loads", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await page.evaluate(() => {
+    const assignment = { target: { token: "--font-serif" }, font: { folder: "InterVariable.woff2" }, sizeAdjust: 120 };
+    const candidates = [
+      { name: "Site fonts", assignments: [] },
+      { name: "Candidate 1", assignments: [assignment] },
+    ];
+    localStorage.setItem("typetron", JSON.stringify({ candidates, active: 1 }));
+  });
+  await page.reload();
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await addSelector(page, ".meta");
+  await page.getByRole("combobox", { name: ".meta", exact: true }).selectOption("League Gothic.otf");
+  await expect(page.locator("main .meta")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+});
+
 test("an invalid selector is reported in the Panel, which keeps working", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
