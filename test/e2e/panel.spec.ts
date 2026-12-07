@@ -52,6 +52,209 @@ test("an Assignment on a Token target changes elements using that token, in shad
   expect(await violations()).toEqual([]);
 });
 
+/** Adds a Selector target by typing it into the Panel. */
+async function addSelector(page: Page, selector: string): Promise<void> {
+  await page.getByRole("textbox", { name: "Selector", exact: true }).fill(selector);
+  await page.getByRole("button", { name: "Add selector" }).click();
+}
+
+test("an Assignment on a Selector target changes matching elements, in open shadow roots too", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await addSelector(page, "p");
+  await page.getByRole("combobox", { name: "p", exact: true }).selectOption("League Gothic.otf");
+
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("fixture-card p")).toHaveCSS("font-family", /League Gothic\.otf/);
+  // What the selector doesn't match keeps the site's font.
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /Fixture Serif/);
+  await expect(page.locator("html")).not.toHaveAttribute("style");
+  expect(await violations()).toEqual([]);
+});
+
+test("components added after load get the Selector rule too", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await addSelector(page, "p");
+  await page.getByRole("combobox", { name: "p", exact: true }).selectOption("League Gothic.otf");
+  await page.evaluate(async () => {
+    const card = document.createElement("fixture-card");
+    card.id = "later";
+    document.querySelector("main")!.append(card, document.createElement("late-card"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Defining it upgrades the late-card already in the page, which attaches
+    // its shadow root without any DOM mutation.
+    customElements.define(
+      "late-card",
+      class extends HTMLElement {
+        connectedCallback() {
+          const text = document.createElement("p");
+          text.textContent = "Defined after load.";
+          this.attachShadow({ mode: "open" }).append(text);
+        }
+      },
+    );
+  });
+  await expect(page.locator("#later p")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("late-card p")).toHaveCSS("font-family", /League Gothic\.otf/);
+});
+
+test("a Selector target wins over the site's layered !important inline, and lets go when it stops applying", async ({ page }) => {
+  const meta = page.locator("main .meta");
+  const inline = () => meta.evaluate((element: HTMLElement) => element.style.cssText);
+  await page.goto(`${servers.on}/`);
+  // The site's own inline value, which its layered !important beats.
+  await meta.evaluate((element: HTMLElement) => element.style.setProperty("font-family", '"Site Inline"'));
+  const siteInline = await inline();
+  await addSelector(page, ".meta");
+  const font = page.getByRole("combobox", { name: ".meta", exact: true });
+  await font.selectOption("League Gothic.otf");
+  await expect(meta).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(meta).toHaveAttribute("style", /font-family: .*League Gothic\.otf.* !important/);
+  await font.selectOption("JetBrains Mono.ttf");
+  await expect(meta).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  // The Assignment's other declarations go inline with its family.
+  await page.getByRole("spinbutton", { name: ".meta weight" }).fill("700");
+  await expect(meta).toHaveAttribute("style", /font-weight: 700 !important/);
+
+  await page.getByRole("button", { name: "Site fonts" }).click();
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  expect(await inline()).toEqual(siteInline);
+  await page.getByRole("button", { name: "Candidate 1" }).click();
+  await expect(meta).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await font.selectOption("Site font");
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  expect(await inline()).toEqual(siteInline);
+});
+
+test("weight, line height and letter spacing change a Selector target, and weight reaches in-between values", async ({ page }) => {
+  const h1 = page.locator("h1");
+  const weight = page.getByRole("spinbutton", { name: "h1 weight" });
+  const lineHeight = page.getByRole("spinbutton", { name: "h1 line height" });
+  const letterSpacing = page.getByRole("spinbutton", { name: "h1 letter spacing em" });
+  await page.goto(`${servers.on}/`);
+  await addSelector(page, "h1");
+  for (const field of [weight, lineHeight, letterSpacing]) await expect(field).toBeDisabled();
+  await page.getByRole("combobox", { name: "h1", exact: true }).selectOption("InterVariable.woff2");
+  await expect(weight).toHaveAttribute("min", "1");
+  await expect(weight).toHaveAttribute("max", "1000");
+
+  // The fixture's h1 is 32px.
+  await lineHeight.fill("2");
+  await letterSpacing.fill("0.25");
+  await expect(h1).toHaveCSS("line-height", "64px");
+  await expect(h1).toHaveCSS("letter-spacing", "8px");
+
+  const widthAt = async (value: string) => {
+    await weight.fill(value);
+    await expect(h1).toHaveCSS("font-weight", value);
+    await expect
+      .poll(() => page.evaluate(() => [...document.fonts].every((face) => face.status === "loaded")))
+      .toBe(true);
+    return textWidth(h1);
+  };
+  // 700, not 500: Chromium on Linux rounds each glyph's advance to whole
+  // pixels, so 450 and 500 can measure the same.
+  const [at400, at450, at700] = [await widthAt("400"), await widthAt("450"), await widthAt("700")];
+  expect(at450).toBeGreaterThan(at400);
+  expect(at450).toBeLessThan(at700);
+});
+
+test("a Selector target can be removed, and its elements go back to the site's font", async ({ page }) => {
+  const meta = page.locator("main .meta");
+  await page.goto(`${servers.on}/`);
+  await addSelector(page, ".meta");
+  await addSelector(page, "h1");
+  await page.getByRole("combobox", { name: ".meta", exact: true }).selectOption("League Gothic.otf");
+  await page.getByRole("combobox", { name: "h1", exact: true }).selectOption("League Gothic.otf");
+  await expect(meta).toHaveCSS("font-family", /League Gothic\.otf/);
+
+  await page.getByRole("button", { name: "Remove .meta" }).click();
+  await expect(page.getByRole("combobox", { name: ".meta", exact: true })).toHaveCount(0);
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  await expect(meta).not.toHaveAttribute("style");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  // Added again, it starts over with no font.
+  await addSelector(page, ".meta");
+  await expect(page.getByRole("combobox", { name: ".meta", exact: true })).toHaveValue("");
+});
+
+test("Selector targets and their Adjustments belong to the Candidate and survive navigation and reload", async ({ page }) => {
+  const meta = page.locator("main .meta");
+  const metaFont = page.getByRole("combobox", { name: ".meta", exact: true });
+  const adjustments = { weight: "450", "line height": "2", "letter spacing em": "0.25" };
+  await page.goto(`${servers.on}/`);
+  await addSelector(page, ".meta");
+  await metaFont.selectOption("InterVariable.woff2");
+  for (const [label, value] of Object.entries(adjustments)) {
+    await page.getByRole("spinbutton", { name: `.meta ${label}` }).fill(value);
+  }
+  // Kept even before it has a font.
+  await addSelector(page, "button, input");
+  await page.getByRole("button", { name: "Add candidate" }).click();
+  await expect(metaFont).toHaveCount(0);
+  await page.getByRole("button", { name: "Candidate 1" }).click();
+
+  const stillThere = async () => {
+    await expect(metaFont).toHaveValue("InterVariable.woff2");
+    for (const [label, value] of Object.entries(adjustments)) {
+      await expect(page.getByRole("spinbutton", { name: `.meta ${label}` })).toHaveValue(value);
+    }
+    await expect(page.getByRole("combobox", { name: "button, input", exact: true })).toHaveValue("");
+    // .meta text is 16px.
+    await expect(meta).toHaveCSS("font-family", /InterVariable\.woff2/);
+    await expect(meta).toHaveCSS("font-weight", "450");
+    await expect(meta).toHaveCSS("line-height", "32px");
+    await expect(meta).toHaveCSS("letter-spacing", "4px");
+  };
+  await page.getByRole("link", { name: "Blog" }).click();
+  await page.getByRole("link", { name: "First post" }).click();
+  await stillThere();
+  await page.reload();
+  await stillThere();
+});
+
+test("state saved before Selector targets existed still loads", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await page.evaluate(() => {
+    const assignment = { target: { token: "--font-serif" }, font: { folder: "InterVariable.woff2" }, sizeAdjust: 120 };
+    const candidates = [
+      { name: "Site fonts", assignments: [] },
+      { name: "Candidate 1", assignments: [assignment] },
+    ];
+    localStorage.setItem("typetron", JSON.stringify({ candidates, active: 1 }));
+  });
+  await page.reload();
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await addSelector(page, ".meta");
+  await page.getByRole("combobox", { name: ".meta", exact: true }).selectOption("League Gothic.otf");
+  await expect(page.locator("main .meta")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+});
+
+test("an invalid selector is reported in the Panel, which keeps working", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${servers.on}/`);
+  const field = page.getByRole("textbox", { name: "Selector", exact: true });
+  // Not selectors, or text that would break out of its rule in a sheet.
+  for (const invalid of ["p:has(", "", "a { color: red", "a /*", "@media"]) {
+    await addSelector(page, invalid);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription(`"${invalid}" is not a valid selector.`);
+    await expect(page.getByRole("alert")).toHaveText(`"${invalid}" is not a valid selector.`);
+  }
+  await expect(page.getByRole("combobox")).toHaveCount(3);
+
+  await addSelector(page, "h1");
+  await expect(field).not.toHaveAttribute("aria-invalid");
+  await page.getByRole("combobox", { name: "h1", exact: true }).selectOption("League Gothic.otf");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  expect(errors).toEqual([]);
+});
+
 test("Candidates, the Active candidate and size-adjust survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const errors: string[] = [];
@@ -445,6 +648,23 @@ test("size-adjust changes the rendered size, and one font can carry two on two T
   await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
 });
 
+test("a variable font on a Token target renders the weight the site asks for, in-between ones too", async ({ page }) => {
+  const h1 = page.locator("h1");
+  await page.goto(`${servers.on}/`);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].every((face) => face.status === "loaded")))
+    .toBe(true);
+  // The site's own weight on the heading, as its theme would set it.
+  const widthAt = async (weight: string) => {
+    await h1.evaluate((element: HTMLElement, weight) => (element.style.fontWeight = weight), weight);
+    return textWidth(h1);
+  };
+  const [at400, at450, at700] = [await widthAt("400"), await widthAt("450"), await widthAt("700")];
+  expect(at450).toBeGreaterThan(at400);
+  expect(at450).toBeLessThan(at700);
+});
+
 test("Clear removes all saved state and Dropped fonts, and the page goes back to Site fonts", async ({ page, request }) => {
   const fonts = await (await request.get(`${servers.on}/__typetron/fonts.json`)).json();
   const serif = page.getByRole("combobox", { name: "--font-serif" });
@@ -512,8 +732,40 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(page.getByLabel("--font-sans size-adjust %")).toHaveValue("80");
 
   // The size-adjust of a Target without a font is skipped.
+  const selectorField = page.getByRole("textbox", { name: "Selector", exact: true });
+  for (const control of [serif!, mono!, selectorField]) {
+    await tab();
+    await expect(control).toBeFocused();
+  }
+  const meta = page.locator("main .meta");
+  const metaFont = page.getByRole("combobox", { name: ".meta", exact: true });
+  await page.keyboard.type(".meta");
+  await page.keyboard.press("Enter");
+  await expect(metaFont).toBeVisible();
+  await expect(selectorField).toBeFocused();
+  for (const control of [button("Add selector"), metaFont]) {
+    await tab();
+    await expect(control).toBeFocused();
+  }
+  await page.keyboard.type("I");
+  await expect(meta).toHaveCSS("font-family", /InterVariable\.woff2/);
+  for (const [label, value] of [["size-adjust %", "90"], ["weight", "450"], ["line height", "2"], ["letter spacing em", "0.25"]]) {
+    await tab();
+    const field = page.getByRole("spinbutton", { name: `.meta ${label}` });
+    await expect(field).toBeFocused();
+    await page.keyboard.type(value!);
+    await expect(field).toHaveValue(value!);
+  }
+  await expect(meta).toHaveCSS("font-weight", "450");
+  await tab();
+  await expect(button("Remove .meta")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(metaFont).toHaveCount(0);
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  await expect(selectorField).toBeFocused();
+
   const picker = page.getByLabel("Add font files");
-  for (const control of [serif!, mono!, picker]) {
+  for (const control of [button("Add selector"), picker]) {
     await tab();
     await expect(control).toBeFocused();
   }
@@ -549,19 +801,42 @@ for (const route of ["/", "/blog/", "/blog/first-post/"]) {
   });
 }
 
-test("the site's CSS doesn't change the Panel", async ({ page }) => {
+test("the site's CSS and Selector targets don't change the Panel", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   // A font on --font-sans first, so every Panel control is enabled in both measures.
   await page.getByRole("combobox", { name: "--font-sans" }).selectOption("InterVariable.woff2");
-  const panelStyles = () =>
-    page.locator("typetron-panel").evaluate((panel) =>
-      [...panel.shadowRoot!.querySelectorAll("*")].map((element) => {
-        const style = getComputedStyle(element);
-        return [element.tagName, style.fontFamily, style.fontSize, style.color, style.letterSpacing, style.textTransform].join(" ");
-      }),
+  // Each distinct look in the Panel: the Selector targets' rows add more of
+  // the same controls, and nothing else.
+  const panelStyles = async () =>
+    new Set(
+      await page.locator("typetron-panel").evaluate((panel) =>
+        [...panel.shadowRoot!.querySelectorAll("*")].map((element) => {
+          const style = getComputedStyle(element);
+          return [
+            element.tagName,
+            style.fontFamily,
+            style.fontSize,
+            style.fontWeight,
+            style.lineHeight,
+            style.color,
+            style.letterSpacing,
+            style.textTransform,
+          ].join(" ");
+        }),
+      ),
     );
   const before = await panelStyles();
 
+  // Selector targets that match the Panel's element and its element types,
+  // with every Adjustment.
+  for (const selector of ["button, input", "*"]) {
+    await addSelector(page, selector);
+    await page.getByRole("combobox", { name: selector, exact: true }).selectOption("League Gothic.otf");
+    for (const [label, value] of Object.entries({ weight: "900", "line height": "3", "letter spacing em": "0.5" })) {
+      await page.getByRole("spinbutton", { name: `${selector} ${label}` }).fill(value);
+    }
+  }
+  await expect(page.locator("main button")).toHaveCSS("letter-spacing", /px/);
   // The site's fonts change, and it styles body and the Panel's element types.
   await page.getByRole("combobox", { name: "--font-sans" }).selectOption("League Gothic.otf");
   await page.evaluate(() => {
@@ -573,4 +848,5 @@ test("the site's CSS doesn't change the Panel", async ({ page }) => {
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   });
   expect(await panelStyles()).toEqual(before);
+  await expect(page.locator("typetron-panel")).not.toHaveAttribute("style");
 });
