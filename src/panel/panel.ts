@@ -23,6 +23,7 @@ panelSheet.replaceSync(`
     border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
   }
   h2 { margin: 0; font: inherit; font-weight: 600; }
+  p { margin: 0; }
   div, form { display: grid; gap: 0.5rem; }
   label { display: grid; gap: 0.25rem; }
   input, select, button { font: inherit; }
@@ -146,6 +147,19 @@ function apply(state: State, fonts: string[]): void {
   for (const selector of candidate.selectors ?? []) {
     const rule = rules.get(selector);
     if (rule) selectorSheet.insertRule(`${selector} { ${rule} }`, selectorSheet.cssRules.length);
+  }
+}
+
+/** Whether text is a selector that stays one rule in the Selector sheet. */
+function validSelector(selector: string): boolean {
+  try {
+    document.createDocumentFragment().querySelector(selector);
+    // querySelector lets through an open comment or a trailing backslash,
+    // which would swallow the rest of the rule.
+    new CSSStyleSheet().insertRule(`${selector} {}`);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -292,12 +306,22 @@ class TypetronPanel extends HTMLElement {
       const adder = document.createElement("button");
       adder.textContent = "Add selector";
       adder.dataset.focus = "add selector";
+      const error = document.createElement("p");
+      error.id = "selector-error";
+      error.setAttribute("role", "alert");
+      input.setAttribute("aria-describedby", error.id);
       const form = document.createElement("form");
-      form.append(label, adder);
+      form.append(label, adder, error);
       form.addEventListener("submit", (event) => {
         event.preventDefault();
+        const selector = input.value.trim();
+        if (!validSelector(selector)) {
+          input.setAttribute("aria-invalid", "true");
+          error.textContent = `"${selector}" is not a valid selector.`;
+          return;
+        }
         const candidate = state.candidates[state.active]!;
-        candidate.selectors = [...new Set([...(candidate.selectors ?? []), input.value.trim()])];
+        candidate.selectors = [...new Set([...(candidate.selectors ?? []), selector])];
         store();
         render("selector");
       });

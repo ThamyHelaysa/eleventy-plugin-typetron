@@ -73,6 +73,27 @@ test("an Assignment on a Selector target changes matching elements, in open shad
   expect(await violations()).toEqual([]);
 });
 
+test("an invalid selector is reported in the Panel, which keeps working", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${servers.on}/`);
+  const field = page.getByRole("textbox", { name: "Selector", exact: true });
+  // Not selectors, or text that would break out of its rule in a sheet.
+  for (const invalid of ["p:has(", "", "a { color: red", "a /*", "@media"]) {
+    await addSelector(page, invalid);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription(`"${invalid}" is not a valid selector.`);
+    await expect(page.getByRole("alert")).toHaveText(`"${invalid}" is not a valid selector.`);
+  }
+  await expect(page.getByRole("combobox")).toHaveCount(3);
+
+  await addSelector(page, "h1");
+  await expect(field).not.toHaveAttribute("aria-invalid");
+  await page.getByRole("combobox", { name: "h1", exact: true }).selectOption("League Gothic.otf");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  expect(errors).toEqual([]);
+});
+
 test("Candidates, the Active candidate and size-adjust survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const errors: string[] = [];
