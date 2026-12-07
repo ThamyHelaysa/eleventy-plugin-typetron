@@ -150,8 +150,8 @@ function fontDatabase(): Promise<IDBDatabase> {
 }
 
 // Token targets go in one constructed sheet on the document, `:root` only,
-// with no layer. Selector targets go in one sheet shared by the document and
-// every open shadow root (ADR-0004).
+// with no layer. Selector and Group targets go in one sheet shared by the
+// document and every open shadow root (ADR-0004).
 const tokenSheet = new CSSStyleSheet();
 const selectorSheet = new CSSStyleSheet();
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet, selectorSheet];
@@ -196,9 +196,12 @@ function reach(node: Document | Element): void {
 /**
  * Marks each element under a node with its font family as the site ships it,
  * measured with Typetron's sheets and inline fallback off, for Group rules to
- * target. Then forces the Selector sheet again.
+ * target. Then forces the Selector sheet under it again.
  */
 function mark(node: Document | Element): void {
+  // Children inherit the fallback's inline values, so it goes while measuring,
+  // and then the whole page needs forcing again, not only this node.
+  const released = forced.size > 0;
   release();
   tokenSheet.disabled = selectorSheet.disabled = true;
   const elements = elementsUnder(node);
@@ -206,7 +209,7 @@ function mark(node: Document | Element): void {
   const families = elements.map((element) => getComputedStyle(element).fontFamily);
   tokenSheet.disabled = selectorSheet.disabled = false;
   elements.forEach((element, index) => element.setAttribute("data-typetron", families[index]!));
-  force(document);
+  force(released ? document : node);
 }
 
 /** The Scan: the page's Groups and its tags and classes, in the order they first appear. */
@@ -546,20 +549,21 @@ class TypetronPanel extends HTMLElement {
     };
     // The last Scan's findings: facts about this page, not saved.
     let found: ReturnType<typeof scanPage> | undefined;
-    const choices = (label: string, list: "selectors" | "groups", items: string[]): HTMLDivElement => {
-      const group = document.createElement("div");
-      group.setAttribute("role", "group");
-      group.setAttribute("aria-label", label);
-      group.append(...items.map((item) => button(`Add ${item}`, `${label} ${item}`, () => addTarget(list, item))));
-      return group;
+    /** One button per Scan finding, each adding it as a Target. */
+    const findings = (label: string, list: "selectors" | "groups", items: string[]): HTMLDivElement => {
+      const buttons = document.createElement("div");
+      buttons.setAttribute("role", "group");
+      buttons.setAttribute("aria-label", label);
+      buttons.append(...items.map((item) => button(`Add ${item}`, `${label} ${item}`, () => addTarget(list, item))));
+      return buttons;
     };
-    const scanner = (): HTMLElement[] => [
+    const scanControls = (): HTMLElement[] => [
       button("Scan page", "scan", () => {
         found = scanPage();
         render();
       }),
       ...(found
-        ? [choices("Groups", "groups", found.groups), choices("Suggested selectors", "selectors", found.selectors)]
+        ? [findings("Groups", "groups", found.groups), findings("Suggested selectors", "selectors", found.selectors)]
         : []),
     ];
     const clear = async (): Promise<void> => {
@@ -632,7 +636,7 @@ class TypetronPanel extends HTMLElement {
               selectorField(),
               ...selectors.map((selector) => control({ selector })),
               ...groups.map((group) => control({ group })),
-              ...scanner(),
+              ...scanControls(),
             ];
       const adder = button("Add candidate", "add", add);
       body.replaceChildren(list, adder, ...controls, picker(), button("Clear", "clear", clear));

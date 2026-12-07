@@ -877,15 +877,19 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const [sans, serif, mono] = tokens.map((token) => page.getByRole("combobox", { name: token }));
   const bodyText = page.locator("main > p").first();
+  /** Tabs forward to a control, past controls the test doesn't count. */
+  const tabTo = async (control: Locator) => {
+    for (let presses = 0; presses < 40 && !(await control.evaluate((el) => el.matches(":focus"))); presses++) {
+      await tab();
+    }
+    await expect(control).toBeFocused();
+  };
   await page.goto(`${servers.on}/`);
   await expect(sans!).toBeVisible();
 
   // The Panel comes after the site's own controls.
   const siteFonts = button("Site fonts");
-  for (let presses = 0; presses < 20 && !(await siteFonts.evaluate((el) => el.matches(":focus"))); presses++) {
-    await tab();
-  }
-  await expect(siteFonts).toBeFocused();
+  await tabTo(siteFonts);
   await page.keyboard.press("Enter");
   await expect(siteFonts).toHaveAttribute("aria-pressed", "true");
   await expect(siteFonts).toBeFocused();
@@ -972,13 +976,7 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(page.getByRole("button", { name: /^Remove "?Fixture Mono/ })).toHaveCount(0);
   await expect(scanButton).toBeFocused();
 
-  /** Tabs forward to a control, past the Scan's findings. */
-  const tabTo = async (control: Locator) => {
-    for (let presses = 0; presses < 40 && !(await control.evaluate((el) => el.matches(":focus"))); presses++) {
-      await tab();
-    }
-    await expect(control).toBeFocused();
-  };
+  // Past the Scan's other findings, which differ between browsers.
   const suggestion = page.getByRole("group", { name: "Suggested selectors" }).getByRole("button", { name: "Add body", exact: true });
   await tabTo(suggestion);
   await page.keyboard.press("Enter");
