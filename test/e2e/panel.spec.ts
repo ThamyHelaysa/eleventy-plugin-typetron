@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { servers } from "../../playwright.config.ts";
 import { componentsReady, recordCspViolations } from "./csp.ts";
@@ -105,6 +106,56 @@ test("an Assignment whose Folder font is no longer listed is shown as missing, s
   await page.reload();
   await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
   await expect(page.locator("main > p").first()).toHaveCSS("font-family", /League Gothic\.otf/);
+});
+
+// Real font bytes under a name the folder doesn't have, so they can't have
+// come from the folder route.
+const droppedGothic = {
+  name: "Dropped Gothic.otf",
+  mimeType: "font/otf",
+  buffer: readFileSync(new URL("../fixture/fonts/League Gothic.otf", import.meta.url)),
+};
+
+/** Drops these files onto the Panel, as dragging them in from the desktop would. */
+async function dropFiles(page: Page, files: { name: string; buffer: Buffer }[]): Promise<void> {
+  await expect(page.getByRole("button", { name: "Clear" })).toBeVisible();
+  const dataTransfer = await page.evaluateHandle((files) => {
+    const transfer = new DataTransfer();
+    for (const { name, base64 } of files) {
+      transfer.items.add(new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name));
+    }
+    return transfer;
+  }, files.map(({ name, buffer }) => ({ name, base64: buffer.toString("base64") })));
+  const panel = page.locator("typetron-panel");
+  for (const type of ["dragenter", "dragover", "drop"]) await panel.dispatchEvent(type, { dataTransfer });
+}
+
+/** Records the URLs the page requests for fonts other than through fonts.json: the folder route, blob: and data:. */
+function recordFontRequests(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    if (/__typetron\/fonts\/|^blob:|^data:/.test(request.url())) urls.push(request.url());
+  });
+  return urls;
+}
+
+test("a font file dropped onto the Panel is listed as a Dropped font and an Assignment with it changes the page", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  const fontRequests = recordFontRequests(page);
+  await page.goto(`${servers.on}/`);
+  await dropFiles(page, [droppedGothic]);
+  for (const token of tokens) {
+    await expect(page.getByRole("combobox", { name: token }).locator("option").last()).toHaveText("Dropped Gothic.otf (dropped)");
+  }
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("Dropped Gothic.otf (dropped)");
+
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
+    .toBe(1);
+  // ADR-0005: the bytes load as they are, with no URL the CSP would block.
+  expect(fontRequests).toEqual([]);
+  expect(await violations()).toEqual([]);
 });
 
 test("clicking a Candidate makes it the Active candidate and the page follows", async ({ page }) => {
