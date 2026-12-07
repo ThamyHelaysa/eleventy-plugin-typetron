@@ -100,6 +100,21 @@ function loadState(): State {
   return freshState();
 }
 
+/** Resolves with a request's result. */
+function settled<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** The database keeping each Dropped font's bytes under its file name, per origin (ADR-0005). */
+function fontDatabase(): Promise<IDBDatabase> {
+  const request = indexedDB.open("typetron");
+  request.onupgradeneeded = () => request.result.createObjectStore("fonts");
+  return settled(request);
+}
+
 // Token targets go in one constructed sheet on the document, `:root` only,
 // with no layer (ADR-0004).
 const tokenSheet = new CSSStyleSheet();
@@ -188,8 +203,19 @@ class TypetronPanel extends HTMLElement {
     root.append(section);
 
     let state = loadState();
-    const fonts = await folderFonts();
-    const dropped = new Map<string, ArrayBuffer>();
+    const [fonts, database] = await Promise.all([folderFonts(), fontDatabase()]);
+    // All Dropped fonts' bytes, read once so applying stays synchronous.
+    const saved = database.transaction("fonts").objectStore("fonts");
+    const [names, bytes] = await Promise.all([settled(saved.getAllKeys()), settled(saved.getAll())]);
+    const dropped = new Map(names.map((name, index): [string, ArrayBuffer] => [String(name), bytes[index]]));
+    /** Changes the Dropped fonts' store; resolves once the change is committed. */
+    const write = (change: (store: IDBObjectStore) => void): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const transaction = database.transaction("fonts", "readwrite");
+        change(transaction.objectStore("fonts"));
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error);
+      });
     const tokens = siteTokens();
     const store = (): void => localStorage.setItem(storageKey, JSON.stringify(state));
     const save = (): void => {
@@ -310,7 +336,11 @@ class TypetronPanel extends HTMLElement {
     this.addEventListener("dragover", (event) => event.preventDefault());
     this.addEventListener("drop", async (event) => {
       event.preventDefault();
-      for (const file of event.dataTransfer?.files ?? []) dropped.set(file.name, await file.arrayBuffer());
+      for (const file of event.dataTransfer?.files ?? []) {
+        const fileBytes = await file.arrayBuffer();
+        await write((store) => store.put(fileBytes, file.name));
+        dropped.set(file.name, fileBytes);
+      }
       apply(state, fonts, dropped);
       render();
     });

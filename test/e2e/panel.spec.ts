@@ -158,6 +158,30 @@ test("a font file dropped onto the Panel is listed as a Dropped font and an Assi
   expect(await violations()).toEqual([]);
 });
 
+test("a Dropped font and its Assignment survive navigation and reload", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  const fontRequests = recordFontRequests(page);
+  await page.goto(`${servers.on}/`);
+  await dropFiles(page, [droppedGothic]);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("Dropped Gothic.otf (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+
+  const stillThere = async () => {
+    await expect(page.getByRole("combobox", { name: "--font-mono" }).locator("option").last()).toHaveText("Dropped Gothic.otf (dropped)");
+    await expect(page.getByRole("combobox", { name: "--font-serif" })).toHaveValue("Dropped Gothic.otf (dropped)");
+    await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+    await expect
+      .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
+      .toBe(1);
+  };
+  await page.getByRole("link", { name: "Blog" }).click();
+  await stillThere();
+  await page.reload();
+  await stillThere();
+  expect(fontRequests).toEqual([]);
+  expect(await violations()).toEqual([]);
+});
+
 test("clicking a Candidate makes it the Active candidate and the page follows", async ({ page }) => {
   const candidate = (name: string) => page.getByRole("button", { name, exact: true });
   const h1 = page.locator("h1");
