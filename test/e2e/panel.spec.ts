@@ -641,6 +641,40 @@ test("typing a size-adjust never shows text without its face loaded", async ({ p
   expect(await unloaded()).toEqual([]);
 });
 
+test("pressing the shortcut quickly ends on the right Candidate, with its fonts applied", async ({ page }) => {
+  const h1 = page.locator("h1");
+  // Once slow, Candidate 2's font takes long enough that a switch to it
+  // finishes loading after the switches pressed later.
+  let slow = false;
+  let slowLoads = 0;
+  let pending = 0;
+  await page.route("**/__typetron/fonts/League%20Gothic.otf", async (route) => {
+    pending++;
+    if (slow) {
+      slowLoads++;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    await route.continue();
+    pending--;
+  });
+  await page.goto(`${servers.on}/`);
+  await twoCandidates(page);
+  slow = true;
+
+  // Site fonts, Candidate 1, Candidate 2, Site fonts, Candidate 1.
+  for (let press = 0; press < 5; press++) await page.keyboard.press("t");
+  await expect(page.getByRole("button", { name: "Candidate 1", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(h1).toHaveCSS("font-family", /InterVariable\.woff2/);
+  // The slow switch to Candidate 2 has loaded by now, and changed nothing.
+  await expect.poll(() => pending).toBe(0);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  expect(slowLoads).toBe(1);
+  expect(await h1.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/InterVariable\.woff2/);
+  expect(await page.evaluate(() => [...document.fonts].map((face) => face.family))).toEqual([
+    expect.stringMatching(/InterVariable\.woff2/),
+  ]);
+});
+
 test("the shortcut does nothing while focus is in a field, in a shadow root too", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await componentsReady(page);
