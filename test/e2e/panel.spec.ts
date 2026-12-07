@@ -346,6 +346,36 @@ test("an Assignment on a Group target changes every element of that Group, in op
   expect(await violations()).toEqual([]);
 });
 
+test("weight, line height and letter spacing change a Group target, inline !important where a layered one beats it", async ({ page }) => {
+  const meta = page.locator("main .meta");
+  const span = page.locator("main .meta span");
+  await page.goto(`${servers.on}/`);
+  await scan(page);
+  await addGroup(page, lockedFamily);
+  const adjustment = (label: string) => page.getByRole("spinbutton", { name: new RegExp(`^${lockedFamily} ${label}$`) });
+  await expect(adjustment("weight")).toBeDisabled();
+  await groupFont(page, lockedFamily).selectOption("InterVariable.woff2");
+  await expect(meta).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(meta).toHaveAttribute("style", /font-family: .*InterVariable\.woff2.* !important/);
+  // The span inherits .meta's family, so it's in the Group too.
+  await expect(span).toHaveCSS("font-family", /InterVariable\.woff2/);
+
+  await adjustment("weight").fill("700");
+  await adjustment("line height").fill("2");
+  await adjustment("letter spacing em").fill("0.25");
+  // .meta text is 16px.
+  for (const element of [meta, span]) {
+    await expect(element).toHaveCSS("font-weight", "700");
+    await expect(element).toHaveCSS("line-height", "32px");
+    await expect(element).toHaveCSS("letter-spacing", "4px");
+  }
+  await expect(meta).toHaveAttribute("style", /font-weight: 700 !important/);
+
+  await page.getByRole("button", { name: "Site fonts" }).click();
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  await expect(meta).not.toHaveAttribute("style");
+});
+
 test("tags and classes found by the Scan become Selector targets in one action", async ({ page }) => {
   const suggested = page.getByRole("group", { name: "Suggested selectors" });
   await page.goto(`${servers.on}/`);
