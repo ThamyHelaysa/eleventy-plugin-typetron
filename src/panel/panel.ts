@@ -97,21 +97,35 @@ const selectorSheet = new CSSStyleSheet();
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet, selectorSheet];
 let faces: FontFace[] = [];
 
-/** Every element under a node, through open shadow roots, never into the Panel. */
-function elementsUnder(node: ParentNode): Element[] {
-  return [...node.querySelectorAll("*")].flatMap((element) =>
+/** A node's elements, and those in open shadow roots under them; never the Panel. */
+function elementsUnder(node: Document | ShadowRoot | Element): Element[] {
+  const elements = [...(node instanceof Element ? [node] : []), ...node.querySelectorAll("*")];
+  return elements.flatMap((element) =>
     element instanceof TypetronPanel
       ? []
       : [element, ...(element.shadowRoot ? elementsUnder(element.shadowRoot) : [])],
   );
 }
 
-/** Adopts the Selector sheet in every open shadow root under a node. */
-function reach(node: ParentNode): void {
-  for (const { shadowRoot } of elementsUnder(node)) {
-    if (shadowRoot && !shadowRoot.adoptedStyleSheets.includes(selectorSheet)) {
-      shadowRoot.adoptedStyleSheets = [...shadowRoot.adoptedStyleSheets, selectorSheet];
+// Only childList: attributes would see the inline fallback's own changes.
+const observer = new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) if (node instanceof Element) reach(node);
+  }
+});
+
+/** Adopts the Selector sheet in the open shadow roots under a node, now and as they appear. */
+function reach(node: Document | Element): void {
+  for (const element of elementsUnder(node)) {
+    const { shadowRoot } = element;
+    if (shadowRoot) {
+      observer.observe(shadowRoot, { childList: true, subtree: true });
+      if (!shadowRoot.adoptedStyleSheets.includes(selectorSheet)) {
+        shadowRoot.adoptedStyleSheets = [...shadowRoot.adoptedStyleSheets, selectorSheet];
+      }
     }
+    // Defining a custom element can attach its shadow root with no mutation to see.
+    if (element.matches(":not(:defined)")) customElements.whenDefined(element.localName).then(() => reach(element));
   }
 }
 
@@ -371,6 +385,7 @@ class TypetronPanel extends HTMLElement {
       if (focused instanceof HTMLInputElement) focused.select();
     };
     render();
+    observer.observe(document, { childList: true, subtree: true });
     reach(document);
     apply(state, fonts);
 

@@ -73,6 +73,33 @@ test("an Assignment on a Selector target changes matching elements, in open shad
   expect(await violations()).toEqual([]);
 });
 
+test("components added after load get the Selector rule too", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await addSelector(page, "p");
+  await page.getByRole("combobox", { name: "p", exact: true }).selectOption("League Gothic.otf");
+  await page.evaluate(async () => {
+    const card = document.createElement("fixture-card");
+    card.id = "later";
+    document.querySelector("main")!.append(card, document.createElement("late-card"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Defining it upgrades the late-card already in the page, which attaches
+    // its shadow root without any DOM mutation.
+    customElements.define(
+      "late-card",
+      class extends HTMLElement {
+        connectedCallback() {
+          const text = document.createElement("p");
+          text.textContent = "Defined after load.";
+          this.attachShadow({ mode: "open" }).append(text);
+        }
+      },
+    );
+  });
+  await expect(page.locator("#later p")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("late-card p")).toHaveCSS("font-family", /League Gothic\.otf/);
+});
+
 test("an invalid selector is reported in the Panel, which keeps working", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
