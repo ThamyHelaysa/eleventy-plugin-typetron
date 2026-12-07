@@ -308,6 +308,26 @@ class TypetronPanel extends HTMLElement {
       apply(state, fonts, dropped);
       render();
     };
+    const addFonts = async (files: Iterable<File>): Promise<void> => {
+      for (const file of files) {
+        const fileBytes = await file.arrayBuffer();
+        await write((store) => store.put(fileBytes, file.name));
+        dropped.set(file.name, fileBytes);
+      }
+      apply(state, fonts, dropped);
+      render();
+    };
+    const picker = (): HTMLLabelElement => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".woff2,.woff,.ttf,.otf";
+      input.multiple = true;
+      input.dataset.focus = "add fonts";
+      input.addEventListener("change", () => addFonts(input.files!));
+      const label = document.createElement("label");
+      label.append("Add font files", input);
+      return label;
+    };
 
     // Rebuilt on every change of Candidate; focus stays on the same control.
     const body = document.createElement("div");
@@ -327,7 +347,7 @@ class TypetronPanel extends HTMLElement {
       const remover = button("Remove candidate", "remove", remove);
       const controls = state.active === 0 ? [] : [nameField(), remover, ...tokens.map(control)];
       const adder = button("Add candidate", "add", add);
-      body.replaceChildren(list, adder, ...controls, button("Clear", "clear", clear));
+      body.replaceChildren(list, adder, ...controls, picker(), button("Clear", "clear", clear));
       const focused = focus ? root.querySelector<HTMLElement>(`[data-focus="${focus}"]`) : null;
       focused?.focus();
       if (focused instanceof HTMLInputElement) focused.select();
@@ -337,15 +357,9 @@ class TypetronPanel extends HTMLElement {
 
     // Only the Panel is a drop zone. Cancelling dragover lets a drop land.
     this.addEventListener("dragover", (event) => event.preventDefault());
-    this.addEventListener("drop", async (event) => {
+    this.addEventListener("drop", (event) => {
       event.preventDefault();
-      for (const file of event.dataTransfer?.files ?? []) {
-        const fileBytes = await file.arrayBuffer();
-        await write((store) => store.put(fileBytes, file.name));
-        dropped.set(file.name, fileBytes);
-      }
-      apply(state, fonts, dropped);
-      render();
+      void addFonts(event.dataTransfer?.files ?? []);
     });
 
     // The plugin's `shortcut` option, or `false` when it's off. Capture phase,

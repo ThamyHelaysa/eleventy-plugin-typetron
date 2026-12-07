@@ -158,6 +158,15 @@ test("a font file dropped onto the Panel is listed as a Dropped font and an Assi
   expect(await violations()).toEqual([]);
 });
 
+test("a font file picked with the Panel's file picker is listed as a Dropped font too", async ({ page }) => {
+  const picker = page.getByLabel("Add font files");
+  await page.goto(`${servers.on}/`);
+  await expect(picker).toHaveAttribute("accept", ".woff2,.woff,.ttf,.otf");
+  await picker.setInputFiles([droppedGothic]);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("Dropped Gothic.otf (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+});
+
 test("a Dropped font and its Assignment survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const fontRequests = recordFontRequests(page);
@@ -411,10 +420,18 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(page.getByLabel("--font-sans size-adjust %")).toHaveValue("80");
 
   // The size-adjust of a Target without a font is skipped.
-  for (const control of [serif!, mono!, button("Clear")]) {
+  const picker = page.getByLabel("Add font files");
+  for (const control of [serif!, mono!, picker]) {
     await tab();
     await expect(control).toBeFocused();
   }
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Space");
+  await (await chooser).setFiles([droppedGothic]);
+  await expect(mono!.locator("option").last()).toHaveText("Dropped Gothic.otf (dropped)");
+  await expect(picker).toBeFocused();
+  await tab();
+  await expect(button("Clear")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(bodyText).toHaveCSS("font-family", /Fixture Mono/);
   await expect(button("Clear")).toBeFocused();
