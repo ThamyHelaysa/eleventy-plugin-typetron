@@ -102,11 +102,7 @@ test("components added after load get the Selector rule too", async ({ page }) =
 
 test("a Selector target wins over the site's layered !important inline, and lets go when it stops applying", async ({ page }) => {
   const meta = page.locator("main .meta");
-  const inline = () =>
-    meta.evaluate((element: HTMLElement) => [
-      element.style.getPropertyValue("font-family"),
-      element.style.getPropertyPriority("font-family"),
-    ]);
+  const inline = () => meta.evaluate((element: HTMLElement) => element.style.cssText);
   await page.goto(`${servers.on}/`);
   // The site's own inline value, which its layered !important beats.
   await meta.evaluate((element: HTMLElement) => element.style.setProperty("font-family", '"Site Inline"'));
@@ -115,9 +111,12 @@ test("a Selector target wins over the site's layered !important inline, and lets
   const font = page.getByRole("combobox", { name: ".meta", exact: true });
   await font.selectOption("League Gothic.otf");
   await expect(meta).toHaveCSS("font-family", /League Gothic\.otf/);
-  expect((await inline())[1]).toBe("important");
+  await expect(meta).toHaveAttribute("style", /font-family: .*League Gothic\.otf.* !important/);
   await font.selectOption("JetBrains Mono.ttf");
   await expect(meta).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  // The Assignment's other declarations go inline with its family.
+  await page.getByRole("spinbutton", { name: ".meta weight" }).fill("700");
+  await expect(meta).toHaveAttribute("style", /font-weight: 700 !important/);
 
   await page.getByRole("button", { name: "Site fonts" }).click();
   await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
@@ -127,6 +126,37 @@ test("a Selector target wins over the site's layered !important inline, and lets
   await font.selectOption("Site font");
   await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
   expect(await inline()).toEqual(siteInline);
+});
+
+test("weight, line height and letter spacing change a Selector target, and weight reaches in-between values", async ({ page }) => {
+  const h1 = page.locator("h1");
+  const weight = page.getByRole("spinbutton", { name: "h1 weight" });
+  const lineHeight = page.getByRole("spinbutton", { name: "h1 line height" });
+  const letterSpacing = page.getByRole("spinbutton", { name: "h1 letter spacing em" });
+  await page.goto(`${servers.on}/`);
+  await addSelector(page, "h1");
+  for (const field of [weight, lineHeight, letterSpacing]) await expect(field).toBeDisabled();
+  await page.getByRole("combobox", { name: "h1", exact: true }).selectOption("InterVariable.woff2");
+  await expect(weight).toHaveAttribute("min", "1");
+  await expect(weight).toHaveAttribute("max", "1000");
+
+  // The fixture's h1 is 32px.
+  await lineHeight.fill("2");
+  await letterSpacing.fill("0.25");
+  await expect(h1).toHaveCSS("line-height", "64px");
+  await expect(h1).toHaveCSS("letter-spacing", "8px");
+
+  const widthAt = async (value: string) => {
+    await weight.fill(value);
+    await expect(h1).toHaveCSS("font-weight", value);
+    await expect
+      .poll(() => page.evaluate(() => [...document.fonts].every((face) => face.status === "loaded")))
+      .toBe(true);
+    return textWidth(h1);
+  };
+  const [at400, at450, at500] = [await widthAt("400"), await widthAt("450"), await widthAt("500")];
+  expect(at450).toBeGreaterThan(at400);
+  expect(at450).toBeLessThan(at500);
 });
 
 test("an invalid selector is reported in the Panel, which keeps working", async ({ page }) => {

@@ -53,6 +53,13 @@ interface Assignment {
   font: { folder: string };
   /** The face's size-adjust, in percent. */
   sizeAdjust?: number;
+  // Declarations in a Selector target's rule, so only on those.
+  /** 1 to 1000. */
+  weight?: number;
+  /** A unitless number. */
+  lineHeight?: number;
+  /** In em. */
+  letterSpacing?: number;
 }
 interface Candidate {
   name: string;
@@ -136,7 +143,7 @@ function reach(node: Document | Element): void {
 // The elements the inline fallback changed, with the inline values the site
 // had on them, to put back.
 const forced = new Map<HTMLElement | SVGElement, string[][]>();
-const forcedProperties = ["font-family"];
+const forcedProperties = ["font-family", "font-weight", "line-height", "letter-spacing"];
 
 /**
  * Where the site's `!important` inside a layer still beats the Selector sheet,
@@ -178,21 +185,32 @@ function apply(state: State, fonts: string[]): void {
   faces = [];
   const candidate = state.candidates[state.active]!;
   let declarations = "";
-  const rules = new Map<string, string>();
-  for (const { target, font, sizeAdjust = 100 } of candidate.assignments) {
+  const rules = new Map<string, Record<string, string>>();
+  for (const { target, font, sizeAdjust = 100, weight, lineHeight, letterSpacing } of candidate.assignments) {
     if (!fonts.includes(font.folder)) continue;
     // Each Assignment loads its own face, under its own name, so one font
     // can carry a different size-adjust on two Targets.
     const family = `${font.folder} (${"token" in target ? target.token : target.selector})`;
     const url = new URL(`fonts/${encodeURIComponent(font.folder)}`, import.meta.url);
-    const face = new FontFace(family, `url("${url}")`, { sizeAdjust: `${sizeAdjust}%` });
+    // A face's weight defaults to 400, and browsers clamp a variable font's
+    // weight to it. The full range lets the weight Adjustment reach any weight
+    // the font has, but a static font then gets no synthetic bold.
+    const weights = "selector" in target && { weight: "1 1000" };
+    const face = new FontFace(family, `url("${url}")`, { sizeAdjust: `${sizeAdjust}%`, ...weights });
     document.fonts.add(face);
     faces.push(face);
     // CSS.escape's escapes hold in a string too, so quotes, backslashes and
     // newlines in a selector or a file name stay text.
     const value = `"${CSS.escape(family)}"`;
     if ("token" in target) declarations += `${target.token}: ${value}; `;
-    else rules.set(target.selector, `font-family: ${value} !important;`);
+    else {
+      rules.set(target.selector, {
+        "font-family": value,
+        "font-weight": String(weight ?? ""),
+        "line-height": String(lineHeight ?? ""),
+        "letter-spacing": letterSpacing === undefined ? "" : `${letterSpacing}em`,
+      });
+    }
   }
   tokenSheet.replaceSync(`:root { ${declarations}}`);
   // In the order the Selector targets were added, so editing one never
@@ -200,7 +218,11 @@ function apply(state: State, fonts: string[]): void {
   selectorSheet.replaceSync("");
   for (const selector of candidate.selectors ?? []) {
     const rule = rules.get(selector);
-    if (rule) selectorSheet.insertRule(`${selector} { ${rule} }`, selectorSheet.cssRules.length);
+    if (!rule) continue;
+    const index = selectorSheet.insertRule(`${selector} {}`, selectorSheet.cssRules.length);
+    const { style } = selectorSheet.cssRules[index] as CSSStyleRule;
+    // An empty value sets nothing.
+    for (const [name, value] of Object.entries(rule)) style.setProperty(name, value, "important");
   }
   force(document);
 }
@@ -291,31 +313,43 @@ class TypetronPanel extends HTMLElement {
         select.append(option(assigned.font.folder, `${assigned.font.folder} (missing)`));
       }
       select.value = assigned?.font.folder ?? "";
-      const size = document.createElement("input");
-      size.type = "number";
-      size.min = "1";
-      size.step = "any";
-      size.placeholder = "100";
-      size.dataset.focus = `${name} size-adjust`;
-      size.setAttribute("aria-label", `${name} size-adjust %`);
-      size.value = String(assigned?.sizeAdjust ?? "");
-      size.disabled = !assigned;
+      const adjustments = [
+        { key: "sizeAdjust", label: "size-adjust %", min: "1", placeholder: "100" },
+        ...("selector" in target
+          ? ([
+              { key: "weight", label: "weight", min: "1", max: "1000" },
+              { key: "lineHeight", label: "line height", min: "0" },
+              { key: "letterSpacing", label: "letter spacing em" },
+            ] as const)
+          : []),
+      ] as const;
+      // Nothing to adjust until there's a font.
+      const fields = adjustments.map(({ key, label, ...limits }) => {
+        const input = Object.assign(document.createElement("input"), { type: "number", step: "any", ...limits });
+        input.dataset.focus = `${name} ${label}`;
+        input.setAttribute("aria-label", `${name} ${label}`);
+        input.value = String(assigned?.[key] ?? "");
+        input.disabled = !assigned;
+        const wrapper = document.createElement("label");
+        wrapper.append(label, input);
+        return { key, input, wrapper };
+      });
 
       const row = document.createElement("div");
       row.className = "target";
       const fontLabel = document.createElement("label");
       fontLabel.append(name, select);
-      const sizeLabel = document.createElement("label");
-      sizeLabel.append("size-adjust %", size);
-      row.append(fontLabel, sizeLabel);
+      row.append(fontLabel, ...fields.map(({ wrapper }) => wrapper));
       row.addEventListener("input", () => {
         const others = candidate.assignments.filter((assignment) => !same(assignment));
-        const sizeAdjust = size.valueAsNumber;
+        const values = fields
+          .filter(({ input }) => input.value && input.validity.valid)
+          .map(({ key, input }) => [key, input.valueAsNumber]);
         const font = { folder: select.value };
         candidate.assignments = select.value
-          ? [...others, { target, font, ...(sizeAdjust > 0 && { sizeAdjust }) }]
+          ? [...others, { target, font, ...Object.fromEntries(values) }]
           : others;
-        size.disabled = !select.value;
+        for (const { input } of fields) input.disabled = !select.value;
         save();
       });
       return row;
