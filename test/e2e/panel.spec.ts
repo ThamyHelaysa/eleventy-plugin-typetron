@@ -159,6 +159,25 @@ test("weight, line height and letter spacing change a Selector target, and weigh
   expect(at450).toBeLessThan(at500);
 });
 
+test("a Selector target can be removed, and its elements go back to the site's font", async ({ page }) => {
+  const meta = page.locator("main .meta");
+  await page.goto(`${servers.on}/`);
+  await addSelector(page, ".meta");
+  await addSelector(page, "h1");
+  await page.getByRole("combobox", { name: ".meta", exact: true }).selectOption("League Gothic.otf");
+  await page.getByRole("combobox", { name: "h1", exact: true }).selectOption("League Gothic.otf");
+  await expect(meta).toHaveCSS("font-family", /League Gothic\.otf/);
+
+  await page.getByRole("button", { name: "Remove .meta" }).click();
+  await expect(page.getByRole("combobox", { name: ".meta", exact: true })).toHaveCount(0);
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  await expect(meta).not.toHaveAttribute("style");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  // Added again, it starts over with no font.
+  await addSelector(page, ".meta");
+  await expect(page.getByRole("combobox", { name: ".meta", exact: true })).toHaveValue("");
+});
+
 test("an invalid selector is reported in the Panel, which keeps working", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

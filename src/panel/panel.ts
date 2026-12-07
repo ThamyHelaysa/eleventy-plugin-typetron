@@ -352,6 +352,16 @@ class TypetronPanel extends HTMLElement {
         for (const { input } of fields) input.disabled = !select.value;
         save();
       });
+      if ("selector" in target) {
+        const remover = button("Remove", `remove ${name}`, () => {
+          candidate.selectors = candidate.selectors?.filter((selector) => selector !== name);
+          candidate.assignments = candidate.assignments.filter((assignment) => !same(assignment));
+          save();
+          render("selector");
+        });
+        remover.setAttribute("aria-label", `Remove ${name}`);
+        row.append(remover);
+      }
       return row;
     };
 
