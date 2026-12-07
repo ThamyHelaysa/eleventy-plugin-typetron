@@ -116,6 +116,12 @@ function matches(event: KeyboardEvent, shortcut: Shortcut): boolean {
   );
 }
 
+/** Whether a key press lands in a field, looking into open shadow roots. */
+function typing(event: KeyboardEvent): boolean {
+  const target = event.composedPath()[0];
+  return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
+}
+
 /** A Candidate's name as the Panel shows it: never empty, so its button keeps a name. */
 function title(name: string): string {
   return name.trim() || "(unnamed)";
@@ -241,7 +247,7 @@ class TypetronPanel extends HTMLElement {
     window.addEventListener(
       "keydown",
       (event) => {
-        if (!matches(event, shortcut)) return;
+        if (!matches(event, shortcut) || typing(event)) return;
         event.preventDefault();
         state.active = (state.active + 1) % state.candidates.length;
         save();

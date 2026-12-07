@@ -183,6 +183,26 @@ test("pressing t cycles the Active candidate in order, back to Site fonts", asyn
   await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
 });
 
+test("the shortcut does nothing while focus is in a field, in a shadow root too", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await twoCandidates(page);
+  const fields = [
+    page.getByLabel("Search", { exact: true }),
+    page.getByLabel("Field in a shadow root"),
+    // The Panel's own fields.
+    page.getByLabel("Name", { exact: true }),
+    page.getByLabel("--font-serif"),
+  ];
+  for (const field of fields) {
+    await field.focus();
+    await page.keyboard.press("t");
+    await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  }
+  await expect(fields[0]!).toHaveValue("t");
+  await expect(fields[1]!).toHaveValue("t");
+});
+
 test("Clear removes all saved state and the page goes back to Site fonts", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await page.getByLabel("--font-serif").selectOption("InterVariable.woff2");
