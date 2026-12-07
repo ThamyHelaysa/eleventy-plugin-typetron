@@ -51,6 +51,28 @@ test("an Assignment on a Token target changes elements using that token, in shad
   expect(await violations()).toEqual([]);
 });
 
+/** Adds a Selector target by typing it into the Panel. */
+async function addSelector(page: Page, selector: string): Promise<void> {
+  await page.getByRole("textbox", { name: "Selector", exact: true }).fill(selector);
+  await page.getByRole("button", { name: "Add selector" }).click();
+}
+
+test("an Assignment on a Selector target changes matching elements, in open shadow roots too", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await addSelector(page, "p");
+  await page.getByRole("combobox", { name: "p", exact: true }).selectOption("League Gothic.otf");
+
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("fixture-card p")).toHaveCSS("font-family", /League Gothic\.otf/);
+  // What the selector doesn't match keeps the site's font.
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Fixture Serif/);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /Fixture Serif/);
+  await expect(page.locator("html")).not.toHaveAttribute("style");
+  expect(await violations()).toEqual([]);
+});
+
 test("Candidates, the Active candidate and size-adjust survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const errors: string[] = [];
@@ -327,7 +349,7 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(page.getByLabel("--font-sans size-adjust %")).toHaveValue("80");
 
   // The size-adjust of a Target without a font is skipped.
-  for (const control of [serif!, mono!, button("Clear")]) {
+  for (const control of [serif!, mono!, page.getByRole("textbox", { name: "Selector" }), button("Add selector"), button("Clear")]) {
     await tab();
     await expect(control).toBeFocused();
   }

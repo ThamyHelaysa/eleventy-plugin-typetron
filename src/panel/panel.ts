@@ -23,7 +23,7 @@ panelSheet.replaceSync(`
     border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
   }
   h2 { margin: 0; font: inherit; font-weight: 600; }
-  div { display: grid; gap: 0.5rem; }
+  div, form { display: grid; gap: 0.5rem; }
   label { display: grid; gap: 0.25rem; }
   input, select, button { font: inherit; }
   [role="group"] { display: flex; flex-wrap: wrap; gap: 0.25rem; }
@@ -44,10 +44,11 @@ async function folderFonts(): Promise<string[]> {
 }
 
 // The spec's Candidate shape: Site fonts first, then Candidates holding
-// Assignments. Target and font are tagged, so Selector and Group targets and
-// Dropped fonts fit in later without a migration.
+// Assignments. Target and font are tagged, so Group targets and Dropped fonts
+// fit in later without a migration.
+type Target = { token: string } | { selector: string };
 interface Assignment {
-  target: { token: string };
+  target: Target;
   font: { folder: string };
   /** The face's size-adjust, in percent. */
   sizeAdjust?: number;
@@ -55,6 +56,8 @@ interface Assignment {
 interface Candidate {
   name: string;
   assignments: Assignment[];
+  /** The Selector targets in the order they were added, with or without an Assignment. */
+  selectors?: string[];
 }
 interface State {
   candidates: Candidate[];
@@ -86,10 +89,30 @@ function loadState(): State {
 }
 
 // Token targets go in one constructed sheet on the document, `:root` only,
-// with no layer (ADR-0004).
+// with no layer. Selector targets go in one sheet shared by the document and
+// every open shadow root (ADR-0004).
 const tokenSheet = new CSSStyleSheet();
-document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet];
+const selectorSheet = new CSSStyleSheet();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet, selectorSheet];
 let faces: FontFace[] = [];
+
+/** Every element under a node, through open shadow roots, never into the Panel. */
+function elementsUnder(node: ParentNode): Element[] {
+  return [...node.querySelectorAll("*")].flatMap((element) =>
+    element instanceof TypetronPanel
+      ? []
+      : [element, ...(element.shadowRoot ? elementsUnder(element.shadowRoot) : [])],
+  );
+}
+
+/** Adopts the Selector sheet in every open shadow root under a node. */
+function reach(node: ParentNode): void {
+  for (const { shadowRoot } of elementsUnder(node)) {
+    if (shadowRoot && !shadowRoot.adoptedStyleSheets.includes(selectorSheet)) {
+      shadowRoot.adoptedStyleSheets = [...shadowRoot.adoptedStyleSheets, selectorSheet];
+    }
+  }
+}
 
 /**
  * Applies the Active candidate's Assignments to the page. One whose Folder
@@ -98,19 +121,32 @@ let faces: FontFace[] = [];
 function apply(state: State, fonts: string[]): void {
   for (const face of faces) document.fonts.delete(face);
   faces = [];
+  const candidate = state.candidates[state.active]!;
   let declarations = "";
-  for (const { target, font, sizeAdjust = 100 } of state.candidates[state.active]!.assignments) {
+  const rules = new Map<string, string>();
+  for (const { target, font, sizeAdjust = 100 } of candidate.assignments) {
     if (!fonts.includes(font.folder)) continue;
     // Each Assignment loads its own face, under its own name, so one font
     // can carry a different size-adjust on two Targets.
-    const family = `${font.folder} (${target.token})`;
+    const family = `${font.folder} (${"token" in target ? target.token : target.selector})`;
     const url = new URL(`fonts/${encodeURIComponent(font.folder)}`, import.meta.url);
     const face = new FontFace(family, `url("${url}")`, { sizeAdjust: `${sizeAdjust}%` });
     document.fonts.add(face);
     faces.push(face);
-    declarations += `${target.token}: ${JSON.stringify(family)}; `;
+    // CSS.escape's escapes hold in a string too, so quotes, backslashes and
+    // newlines in a selector or a file name stay text.
+    const value = `"${CSS.escape(family)}"`;
+    if ("token" in target) declarations += `${target.token}: ${value}; `;
+    else rules.set(target.selector, `font-family: ${value} !important;`);
   }
   tokenSheet.replaceSync(`:root { ${declarations}}`);
+  // In the order the Selector targets were added, so editing one never
+  // changes which of two equally specific rules wins.
+  selectorSheet.replaceSync("");
+  for (const selector of candidate.selectors ?? []) {
+    const rule = rules.get(selector);
+    if (rule) selectorSheet.insertRule(`${selector} { ${rule} }`, selectorSheet.cssRules.length);
+  }
 }
 
 function option(value: string, text = value): HTMLOptionElement {
@@ -174,12 +210,14 @@ class TypetronPanel extends HTMLElement {
       apply(state, fonts);
     };
 
-    const control = (token: string): HTMLDivElement => {
+    const control = (target: Target): HTMLDivElement => {
+      const name = "token" in target ? target.token : target.selector;
+      const same = (assignment: Assignment): boolean => JSON.stringify(assignment.target) === JSON.stringify(target);
       const candidate = state.candidates[state.active]!;
       const select = document.createElement("select");
-      select.dataset.focus = token;
+      select.dataset.focus = name;
       select.append(option("", "Site font"), ...fonts.map((font) => option(font)));
-      const assigned = candidate.assignments.find((assignment) => assignment.target.token === token);
+      const assigned = candidate.assignments.find(same);
       if (assigned && !fonts.includes(assigned.font.folder)) {
         select.append(option(assigned.font.folder, `${assigned.font.folder} (missing)`));
       }
@@ -189,24 +227,24 @@ class TypetronPanel extends HTMLElement {
       size.min = "1";
       size.step = "any";
       size.placeholder = "100";
-      size.dataset.focus = `${token} size-adjust`;
-      size.setAttribute("aria-label", `${token} size-adjust %`);
+      size.dataset.focus = `${name} size-adjust`;
+      size.setAttribute("aria-label", `${name} size-adjust %`);
       size.value = String(assigned?.sizeAdjust ?? "");
       size.disabled = !assigned;
 
       const row = document.createElement("div");
       row.className = "target";
       const fontLabel = document.createElement("label");
-      fontLabel.append(token, select);
+      fontLabel.append(name, select);
       const sizeLabel = document.createElement("label");
       sizeLabel.append("size-adjust %", size);
       row.append(fontLabel, sizeLabel);
       row.addEventListener("input", () => {
-        const others = candidate.assignments.filter((assignment) => assignment.target.token !== token);
+        const others = candidate.assignments.filter((assignment) => !same(assignment));
         const sizeAdjust = size.valueAsNumber;
         const font = { folder: select.value };
         candidate.assignments = select.value
-          ? [...others, { target: { token }, font, ...(sizeAdjust > 0 && { sizeAdjust }) }]
+          ? [...others, { target, font, ...(sizeAdjust > 0 && { sizeAdjust }) }]
           : others;
         size.disabled = !select.value;
         save();
@@ -246,6 +284,25 @@ class TypetronPanel extends HTMLElement {
       label.append("Name", input);
       return label;
     };
+    const selectorField = (): HTMLFormElement => {
+      const input = document.createElement("input");
+      input.dataset.focus = "selector";
+      const label = document.createElement("label");
+      label.append("Selector", input);
+      const adder = document.createElement("button");
+      adder.textContent = "Add selector";
+      adder.dataset.focus = "add selector";
+      const form = document.createElement("form");
+      form.append(label, adder);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const candidate = state.candidates[state.active]!;
+        candidate.selectors = [...new Set([...(candidate.selectors ?? []), input.value.trim()])];
+        store();
+        render("selector");
+      });
+      return form;
+    };
     const clear = (): void => {
       localStorage.removeItem(storageKey);
       state = freshState();
@@ -269,14 +326,28 @@ class TypetronPanel extends HTMLElement {
       );
       // Site fonts has no Assignments and can't be removed.
       const remover = button("Remove candidate", "remove", remove);
-      const controls = state.active === 0 ? [] : [nameField(), remover, ...tokens.map(control)];
+      const selectors = state.candidates[state.active]!.selectors ?? [];
+      const controls =
+        state.active === 0
+          ? []
+          : [
+              nameField(),
+              remover,
+              ...tokens.map((token) => control({ token })),
+              selectorField(),
+              ...selectors.map((selector) => control({ selector })),
+            ];
       const adder = button("Add candidate", "add", add);
       body.replaceChildren(list, adder, ...controls, button("Clear", "clear", clear));
-      const focused = focus ? root.querySelector<HTMLElement>(`[data-focus="${focus}"]`) : null;
+      // Not a [data-focus="…"] query: a selector in it can hold quotes.
+      const focused = [...root.querySelectorAll<HTMLElement>("[data-focus]")].find(
+        (element) => element.dataset.focus === focus,
+      );
       focused?.focus();
       if (focused instanceof HTMLInputElement) focused.select();
     };
     render();
+    reach(document);
     apply(state, fonts);
 
     // The plugin's `shortcut` option, or `false` when it's off. Capture phase,
