@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { servers } from "../../playwright.config.ts";
+import { exportCss } from "../../src/panel/export.ts";
+import type { Candidate } from "../../src/panel/panel.ts";
 import { componentsReady, recordCspViolations } from "./csp.ts";
 
 const tokens = ["--font-sans", "--font-serif", "--font-mono"];
@@ -993,6 +995,62 @@ test("a variable font on a Token target renders the weight the site asks for, in
   expect(at450).toBeLessThan(at700);
 });
 
+declare global {
+  interface Window {
+    __clipboard: string[];
+  }
+}
+
+/**
+ * Replaces the clipboard with a recorder before the page loads: clipboard
+ * permissions aren't reliable in Firefox and WebKit. Returns a reader of
+ * everything written to it.
+ */
+async function recordClipboard(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    window.__clipboard = [];
+    navigator.clipboard.writeText = async (text) => {
+      window.__clipboard.push(text);
+    };
+  });
+  return () => page.evaluate(() => window.__clipboard);
+}
+
+test("Copy Export writes the Active candidate's Export to the clipboard", async ({ page }) => {
+  const clipboard = await recordClipboard(page);
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await page.getByRole("spinbutton", { name: "--font-serif size-adjust %" }).fill("90");
+  // The fixture's --font-sans is var(--font-mono): its generic family is mono's.
+  await page.getByRole("combobox", { name: "--font-sans" }).selectOption("JetBrains Mono.ttf");
+  await addSelector(page, "p");
+  await page.getByRole("combobox", { name: "p", exact: true }).selectOption("League Gothic.otf");
+  await page.getByRole("spinbutton", { name: "p weight" }).fill("700");
+  await scan(page);
+  await addGroup(page, serifFamily);
+  await groupFont(page, serifFamily).selectOption("Literata Regular.woff");
+
+  await page.getByRole("button", { name: "Copy Export" }).click();
+  await expect(page.getByRole("status")).toHaveText("Copied.");
+  const candidate: Candidate = await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem("typetron")!);
+    return state.candidates[state.active];
+  });
+  const [serif] = candidate.groups!;
+  const expected = exportCss(candidate, {
+    tokens: {
+      "--font-serif": '"Fixture Serif", Georgia, serif',
+      "--font-mono": '"Fixture Mono", ui-monospace, monospace',
+      "--font-sans": '"Fixture Mono", ui-monospace, monospace',
+    },
+    groups: { [serif!]: ["h1", "fixture-card >>> h3"] },
+    shadows: { p: ["fixture-card >>> p"] },
+  });
+  expect(expected).toContain('--font-sans: "JetBrains Mono", monospace;');
+  expect(await clipboard()).toEqual([expected]);
+});
+
 test("Clear removes all saved state and Dropped fonts, and the page goes back to Site fonts", async ({ page, request }) => {
   const fonts = await (await request.get(`${servers.on}/__typetron/fonts.json`)).json();
   const serif = page.getByRole("combobox", { name: "--font-serif" });
@@ -1026,6 +1084,7 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
     }
     await expect(control).toBeFocused();
   };
+  const clipboard = await recordClipboard(page);
   await page.goto(`${servers.on}/`);
   await expect(sans!).toBeVisible();
 
@@ -1124,6 +1183,13 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await page.keyboard.press("Enter");
   await expect(page.getByRole("combobox", { name: "body", exact: true })).toBeVisible();
   await expect(suggestion).toBeFocused();
+
+  const copyExport = button("Copy Export");
+  await tabTo(copyExport);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toHaveText("Copied.");
+  expect(await clipboard()).toHaveLength(1);
+  await expect(copyExport).toBeFocused();
 
   const picker = page.getByLabel("Add font files");
   await tabTo(picker);
