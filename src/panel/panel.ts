@@ -1,7 +1,7 @@
 // The Panel, running in the browser. esbuild bundles it into lib/panel.js,
 // which the plugin serves at __typetron/panel.js.
 import type { Shortcut } from "../index.ts";
-import { exportCss, type PageFacts } from "./export.ts";
+import { declarations, exportCss, faceWeight, type PageFacts, sameTarget } from "./export.ts";
 
 declare global {
   // Missing from TypeScript's DOM types; Chrome, Firefox and Safari have it.
@@ -329,9 +329,10 @@ async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBu
   const run = ++applies;
   const candidate = state.candidates[state.active]!;
   const next: typeof faces = new Map();
-  let declarations = "";
+  let tokenDeclarations = "";
   const rules = new Map<string, Record<string, string>>();
-  for (const { target, font, sizeAdjust = 100, weight, lineHeight, letterSpacing } of candidate.assignments) {
+  for (const assignment of candidate.assignments) {
+    const { target, font, sizeAdjust = 100 } = assignment;
     const from = source(font, fonts, dropped);
     if (!from) continue;
     // Each Assignment loads its own face, under its own name, so one font
@@ -342,26 +343,13 @@ async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBu
     // A Dropped font replaced under the same name is a new source. A face that
     // failed is kept too: Firefox won't fetch its URL again in this page.
     const face =
-      kept?.from === from
-        ? kept.face
-        : // A face's weight defaults to 400, and browsers clamp a variable
-          // font's weight to it. The full range lets the site's weights and
-          // the weight Adjustment reach any weight the font has, but a static
-          // font then gets no synthetic bold.
-          new FontFace(family, from, { sizeAdjust: `${sizeAdjust}%`, weight: "1 1000" });
+      kept?.from === from ? kept.face : new FontFace(family, from, { sizeAdjust: `${sizeAdjust}%`, weight: faceWeight });
     next.set(key, { from, face });
     // CSS.escape's escapes hold in a string too, so quotes, backslashes and
     // newlines in a selector or a file name stay text.
     const value = `"${CSS.escape(family)}"`;
-    if ("token" in target) declarations += `${target.token}: ${value}; `;
-    else {
-      rules.set("selector" in target ? target.selector : groupSelector(target.group), {
-        "font-family": value,
-        "font-weight": String(weight ?? ""),
-        "line-height": String(lineHeight ?? ""),
-        "letter-spacing": letterSpacing === undefined ? "" : `${letterSpacing}em`,
-      });
-    }
+    if ("token" in target) tokenDeclarations += `${target.token}: ${value}; `;
+    else rules.set("selector" in target ? target.selector : groupSelector(target.group), declarations(assignment, value));
   }
   // Loaded outside document.fonts, so a face that hasn't loaded is never
   // the one the page uses. One that fails leaves its text on the fallback.
@@ -372,7 +360,7 @@ async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBu
   for (const { face } of faces.values()) document.fonts.delete(face);
   for (const { face } of next.values()) document.fonts.add(face);
   faces = next;
-  tokenSheet.replaceSync(`:root { ${declarations}}`);
+  tokenSheet.replaceSync(`:root { ${tokenDeclarations}}`);
   // Group rules first, then Selector rules, each in the order they were
   // added, so editing one never changes which of two equally specific rules
   // wins.
@@ -382,7 +370,6 @@ async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBu
     if (!rule) continue;
     const index = selectorSheet.insertRule(`${selector} {}`, selectorSheet.cssRules.length);
     const { style } = selectorSheet.cssRules[index] as CSSStyleRule;
-    // An empty value sets nothing.
     for (const [name, value] of Object.entries(rule)) style.setProperty(name, value, "important");
   }
   force(document);
@@ -488,7 +475,7 @@ class TypetronPanel extends HTMLElement {
 
     const control = (target: Target): HTMLDivElement => {
       const name = targetName(target);
-      const same = (assignment: Assignment): boolean => JSON.stringify(assignment.target) === JSON.stringify(target);
+      const same = (assignment: Assignment): boolean => sameTarget(assignment.target, target);
       const candidate = state.candidates[state.active]!;
       const select = document.createElement("select");
       select.dataset.focus = name;

@@ -28,6 +28,33 @@ const genericFamilies = new Set([
   "fangsong",
 ]);
 
+/**
+ * Every face's weight range. A face's weight defaults to 400, and browsers
+ * clamp a variable font's weight to it. The full range lets the site's
+ * weights and the weight Adjustment reach any weight the font has, but a
+ * static font then gets no synthetic bold.
+ */
+export const faceWeight = "1 1000";
+
+/** Whether two Targets are the same one. */
+export function sameTarget(a: Target, b: Target): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * A Selector or Group target's declarations, by property, with its
+ * Adjustments: as Typetron applies them and as the Export writes them.
+ */
+export function declarations(assignment: Assignment, family: string): Record<string, string> {
+  const { weight, lineHeight, letterSpacing } = assignment;
+  return {
+    "font-family": family,
+    ...(weight !== undefined && { "font-weight": `${weight}` }),
+    ...(lineHeight !== undefined && { "line-height": `${lineHeight}` }),
+    ...(letterSpacing !== undefined && { "letter-spacing": `${letterSpacing}em` }),
+  };
+}
+
 /** Text as a CSS string. */
 function quote(text: string): string {
   return `"${text.replace(/["\\]/g, "\\$&").replace(/\n/g, "\\a ")}"`;
@@ -64,9 +91,7 @@ export function exportCss(candidate: Candidate, page: PageFacts): string {
       rule("@font-face", [
         `font-family: ${quote(family)};`,
         `src: url(${quote(file)});`,
-        // The full range, as Typetron loaded it, so a variable font renders
-        // every weight the site asks for.
-        "font-weight: 1 1000;",
+        `font-weight: ${faceWeight};`,
         ...(sizeAdjust === undefined ? [] : [`size-adjust: ${sizeAdjust}%;`]),
       ]),
     );
@@ -83,20 +108,15 @@ export function exportCss(candidate: Candidate, page: PageFacts): string {
     return [`${token}: ${family(assignment)}${generic};`];
   });
 
-  /** A Selector or Group target's declarations, with its Adjustments. */
-  const declarations = (assignment: Assignment): string[] => [
-    `font-family: ${family(assignment)};`,
-    ...(assignment.weight === undefined ? [] : [`font-weight: ${assignment.weight};`]),
-    ...(assignment.lineHeight === undefined ? [] : [`line-height: ${assignment.lineHeight};`]),
-    ...(assignment.letterSpacing === undefined ? [] : [`letter-spacing: ${assignment.letterSpacing}em;`]),
-  ];
+  const body = (assignment: Assignment): string[] =>
+    Object.entries(declarations(assignment, family(assignment))).map(([name, value]) => `${name}: ${value};`);
   const assigned = (target: Target): Assignment | undefined =>
-    candidate.assignments.find((assignment) => JSON.stringify(assignment.target) === JSON.stringify(target));
+    candidate.assignments.find((assignment) => sameTarget(assignment.target, target));
   // In the order they were added, as Typetron applies them, so the later of
   // two equally specific rules still wins.
   const selectors = (candidate.selectors ?? []).flatMap((selector) => {
     const assignment = assigned({ selector });
-    return assignment ? [rule(selector, declarations(assignment))] : [];
+    return assignment ? [rule(selector, body(assignment))] : [];
   });
 
   // No document-level selector picks out a Group, so it's left to the reader.
@@ -107,7 +127,7 @@ export function exportCss(candidate: Candidate, page: PageFacts): string {
       comment([
         `Group ${group}: no selector reaches it.`,
         `Where it applied on this page: ${page.groups[group]?.join(", ") || "nowhere"}`,
-        ...declarations(assignment),
+        ...body(assignment),
       ]),
     ];
   });
