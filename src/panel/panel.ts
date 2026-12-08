@@ -1,6 +1,7 @@
 // The Panel, running in the browser. esbuild bundles it into lib/panel.js,
 // which the plugin serves at __typetron/panel.js.
 import type { Shortcut } from "../index.ts";
+import { exportCss, type PageFacts } from "./export.ts";
 
 declare global {
   // Missing from TypeScript's DOM types; Chrome, Firefox and Safari have it.
@@ -37,13 +38,18 @@ panelSheet.replaceSync(`
   [role="group"] { display: flex; flex-wrap: wrap; gap: 0.25rem; }
   [aria-pressed="true"] { font-weight: 600; }
   .target { grid-template-columns: 1fr auto; align-items: end; }
+  .export { display: flex; align-items: center; }
   input[type="number"] { width: 5em; }
 `);
 
-/** The Token targets: the site's font tokens it gives a value on the root element. */
-function siteTokens(): string[] {
+/** The Token targets: the site's font tokens it gives a value on the root element, with that value. */
+function siteTokens(): Record<string, string> {
   const root = getComputedStyle(document.documentElement);
-  return ["--font-sans", "--font-serif", "--font-mono"].filter((token) => root.getPropertyValue(token).trim());
+  return Object.fromEntries(
+    ["--font-sans", "--font-serif", "--font-mono"]
+      .map((token) => [token, root.getPropertyValue(token).trim()])
+      .filter(([, value]) => value),
+  );
 }
 
 /** The Folder fonts, from the font list route next to this script. Throws the server's reason when it can't list them. */
@@ -217,18 +223,56 @@ function mark(node: Document | Element): void {
   force(released ? document : node);
 }
 
+/** The page's content: the elements under body, in open shadow roots too, but no scripts and the like. */
+function contentElements(): Element[] {
+  return elementsUnder(document.body).filter((element) => !element.matches("script, style, template, noscript"));
+}
+
 /** The Scan: the page's Groups and its tags and classes, in the order they first appear. */
 function scanPage(): { groups: string[]; selectors: string[] } {
   mark(document);
   const groups = new Set<string>();
   const selectors = new Set<string>();
-  for (const element of elementsUnder(document.body)) {
-    if (element.matches("script, style, template, noscript")) continue;
+  for (const element of contentElements()) {
     groups.add(element.getAttribute("data-typetron")!);
     selectors.add(element.localName);
     for (const name of element.classList) selectors.add(`.${CSS.escape(name)}`);
   }
   return { groups: [...groups], selectors: [...selectors] };
+}
+
+/** An element as the Export names it: its tag and classes, after the hosts of the shadow roots it's in. */
+function describe(element: Element): string {
+  const root = element.getRootNode();
+  const name = element.localName + [...element.classList].map((item) => `.${CSS.escape(item)}`).join("");
+  return root instanceof ShadowRoot ? `${describe(root.host)} >>> ${name}` : name;
+}
+
+/**
+ * What the Export needs from this page: the site's token values, where each
+ * Group target applied, and where each Selector target matched inside open
+ * shadow roots.
+ */
+function pageFacts(candidate: Candidate, tokens: Record<string, string>): PageFacts {
+  const elements = contentElements();
+  const where = (applies: (element: Element) => boolean): string[] => [
+    ...new Set(elements.filter(applies).map(describe)),
+  ];
+  return {
+    tokens,
+    groups: Object.fromEntries(
+      (candidate.groups ?? []).map((family) => [
+        family,
+        where((element) => element.getAttribute("data-typetron") === family),
+      ]),
+    ),
+    shadows: Object.fromEntries(
+      (candidate.selectors ?? []).map((selector) => [
+        selector,
+        where((element) => element.getRootNode() instanceof ShadowRoot && element.matches(selector)),
+      ]),
+    ),
+  };
 }
 
 // The elements the inline fallback changed, with the inline values the site
@@ -595,6 +639,25 @@ class TypetronPanel extends HTMLElement {
         ? [findings("Groups", "groups", found.groups), findings("Suggested selectors", "selectors", found.selectors)]
         : []),
     ];
+    /** Copies the Active candidate's Export, and says whether it worked. */
+    const exporter = (): HTMLDivElement => {
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      // writeText is called before the first await, so within the click, as Safari needs.
+      const copy = button("Copy Export", "export", async () => {
+        const candidate = state.candidates[state.active]!;
+        try {
+          await navigator.clipboard.writeText(exportCss(candidate, pageFacts(candidate, tokens)));
+          status.textContent = "Copied.";
+        } catch (error) {
+          status.textContent = `Couldn't copy: ${(error as Error).message}`;
+        }
+      });
+      const row = document.createElement("div");
+      row.className = "export";
+      row.append(copy, status);
+      return row;
+    };
     const clear = async (): Promise<void> => {
       localStorage.removeItem(storageKey);
       // clear(), not deleteDatabase: that waits for this open connection to close.
@@ -661,11 +724,12 @@ class TypetronPanel extends HTMLElement {
           : [
               nameField(),
               remover,
-              ...tokens.map((token) => control({ token })),
+              ...Object.keys(tokens).map((token) => control({ token })),
               selectorField(),
               ...selectors.map((selector) => control({ selector })),
               ...groups.map((group) => control({ group })),
               ...scanControls(),
+              exporter(),
             ];
       const adder = button("Add candidate", "add", add);
       body.replaceChildren(list, adder, ...controls, picker(), button("Clear", "clear", clear));
