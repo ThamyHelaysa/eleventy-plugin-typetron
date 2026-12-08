@@ -96,7 +96,7 @@ export function exportCss(candidate: Candidate, page: PageFacts): string {
       ]),
     );
   }
-  const family = (assignment: Assignment): string => quote(families.get(key(assignment))!);
+  const familyOf = (assignment: Assignment): string => quote(families.get(key(assignment))!);
 
   const tokens = candidate.assignments.flatMap((assignment) => {
     if (!("token" in assignment.target)) return [];
@@ -105,18 +105,18 @@ export function exportCss(candidate: Candidate, page: PageFacts): string {
     // comma inside a quoted name can't be mistaken for one.
     const last = page.tokens[token]?.split(",").at(-1)!.trim().toLowerCase();
     const generic = last && genericFamilies.has(last) ? `, ${last}` : "";
-    return [`${token}: ${family(assignment)}${generic};`];
+    return [`${token}: ${familyOf(assignment)}${generic};`];
   });
 
-  const body = (assignment: Assignment): string[] =>
-    Object.entries(declarations(assignment, family(assignment))).map(([name, value]) => `${name}: ${value};`);
+  const declarationLines = (assignment: Assignment): string[] =>
+    Object.entries(declarations(assignment, familyOf(assignment))).map(([name, value]) => `${name}: ${value};`);
   const assigned = (target: Target): Assignment | undefined =>
     candidate.assignments.find((assignment) => sameTarget(assignment.target, target));
   // In the order they were added, as Typetron applies them, so the later of
   // two equally specific rules still wins.
   const selectors = (candidate.selectors ?? []).flatMap((selector) => {
     const assignment = assigned({ selector });
-    return assignment ? [rule(selector, body(assignment))] : [];
+    return assignment ? [rule(selector, declarationLines(assignment))] : [];
   });
 
   // No document-level selector picks out a Group, so it's left to the reader.
@@ -127,7 +127,7 @@ export function exportCss(candidate: Candidate, page: PageFacts): string {
       comment([
         `Group ${group}: no selector reaches it.`,
         `Where it applied on this page: ${page.groups[group]?.join(", ") || "nowhere"}`,
-        ...body(assignment),
+        ...declarationLines(assignment),
       ]),
     ];
   });

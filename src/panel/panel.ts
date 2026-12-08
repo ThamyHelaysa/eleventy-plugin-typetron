@@ -242,10 +242,10 @@ function scanPage(): { groups: string[]; selectors: string[] } {
 }
 
 /** An element as the Export names it: its tag and classes, after the hosts of the shadow roots it's in. */
-function describe(element: Element): string {
+function elementPath(element: Element): string {
   const root = element.getRootNode();
   const name = element.localName + [...element.classList].map((item) => `.${CSS.escape(item)}`).join("");
-  return root instanceof ShadowRoot ? `${describe(root.host)} >>> ${name}` : name;
+  return root instanceof ShadowRoot ? `${elementPath(root.host)} >>> ${name}` : name;
 }
 
 /**
@@ -256,7 +256,7 @@ function describe(element: Element): string {
 function pageFacts(candidate: Candidate, tokens: Record<string, string>): PageFacts {
   const elements = contentElements();
   const where = (applies: (element: Element) => boolean): string[] => [
-    ...new Set(elements.filter(applies).map(describe)),
+    ...new Set(elements.filter(applies).map(elementPath)),
   ];
   return {
     tokens,
@@ -627,7 +627,7 @@ class TypetronPanel extends HTMLElement {
         : []),
     ];
     /** Copies the Active candidate's Export, and says whether it worked. */
-    const exporter = (): HTMLDivElement => {
+    const exportRow = (): HTMLDivElement => {
       const status = document.createElement("p");
       status.setAttribute("role", "status");
       // writeText is called before the first await, so within the click, as Safari needs.
@@ -716,7 +716,7 @@ class TypetronPanel extends HTMLElement {
               ...selectors.map((selector) => control({ selector })),
               ...groups.map((group) => control({ group })),
               ...scanControls(),
-              exporter(),
+              exportRow(),
             ];
       const adder = button("Add candidate", "add", add);
       body.replaceChildren(list, adder, ...controls, picker(), button("Clear", "clear", clear));
