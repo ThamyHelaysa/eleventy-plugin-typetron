@@ -72,19 +72,40 @@ describe("plugin", () => {
     });
   });
 
-  // Eleventy 3's dev server doesn't catch a failing async middleware, and the
-  // unhandled rejection would end the process.
-  test("answers 500 when the font folder can't be read, without throwing", async () => {
+  /** What the plugin answers for the font list with TYPETRON set to this path. */
+  async function fontList(path: string): Promise<{ status: number; body: string }> {
     vi.stubEnv("ELEVENTY_RUN_MODE", "serve");
-    vi.stubEnv("TYPETRON", "/no/such/folder");
+    vi.stubEnv("TYPETRON", path);
     const setServerOptions = vi.fn();
     typetron({ setServerOptions });
     const [middleware] = setServerOptions.mock.calls[0]![0].middleware;
     const res = { statusCode: 200, setHeader: vi.fn(), end: vi.fn() };
     const devServer = { options: { pathPrefix: "/" } };
     await middleware.call(devServer, { url: "/__typetron/fonts.json", headers: {} }, res, vi.fn());
-    expect(res.statusCode).toBe(500);
     expect(res.end).toHaveBeenCalledOnce();
+    return { status: res.statusCode, body: String(res.end.mock.calls[0]![0]) };
+  }
+
+  // Eleventy 3's dev server doesn't catch a failing async middleware, and the
+  // unhandled rejection would end the process. The Panel shows the answer.
+  test("answers 500 when the font folder doesn't exist, saying so, without throwing", async () => {
+    expect(await fontList("/no/such/folder")).toEqual({
+      status: 500,
+      body: "The TYPETRON folder /no/such/folder doesn't exist. Is the path misspelled?",
+    });
+  });
+
+  test("answers 500 with the reason when the font folder can't be read, without throwing", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "typetron-"));
+    try {
+      const file = join(folder, "not-a-folder.woff2");
+      await writeFile(file, "");
+      const { status, body } = await fontList(file);
+      expect(status).toBe(500);
+      expect(body).toBe(`Can't read the TYPETRON folder: ENOTDIR: not a directory, scandir '${file}'`);
+    } finally {
+      await rm(folder, { recursive: true });
+    }
   });
 
   /** The `shortcut` the Panel reads from a page the plugin served, as the browser decodes it. */
