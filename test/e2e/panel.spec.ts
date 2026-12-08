@@ -583,8 +583,9 @@ async function facesLoaded(page: Page): Promise<void> {
 }
 
 /**
- * From now on, on every animation frame, notes each Panel font the page's
- * text names that has no face in document.fonts, or one that isn't loaded.
+ * From now on, on every animation frame, notes each Folder or Dropped font
+ * the page's text names that has no face in document.fonts, or one that
+ * isn't loaded.
  * Returns a reader, which waits one more frame.
  */
 async function watchFaces(page: Page): Promise<() => Promise<string[]>> {
@@ -631,15 +632,19 @@ test("switching Candidates whose fonts have loaded never shows text without its 
   expect(await unloaded()).toEqual([]);
 });
 
-test("typing a size-adjust never shows text without its face loaded", async ({ page }) => {
+test("typing a size-adjust never shows text without its face loaded, nor the other Assignments' text", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
-  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+  // Body text, through --font-sans, keeps its face while --font-serif changes.
+  await page.getByRole("combobox", { name: "--font-mono" }).selectOption("JetBrains Mono.ttf");
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
   await facesLoaded(page);
 
   const unloaded = await watchFaces(page);
   await page.getByLabel("--font-serif size-adjust %").pressSequentially("150");
-  await expect.poll(() => page.evaluate(() => [...document.fonts].map((face) => face.sizeAdjust))).toEqual(["150%"]);
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].map((face) => face.sizeAdjust).sort()))
+    .toEqual(["100%", "150%"]);
   expect(await unloaded()).toEqual([]);
 });
 

@@ -233,7 +233,7 @@ function source(font: Font, fonts: string[], dropped: Map<string, ArrayBuffer>):
 async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>): Promise<void> {
   const run = ++applies;
   const candidate = state.candidates[state.active]!;
-  const next = new Map<string, { from: string | ArrayBuffer; face: FontFace }>();
+  const next: typeof faces = new Map();
   let declarations = "";
   const rules = new Map<string, Record<string, string>>();
   for (const { target, font, sizeAdjust = 100, weight, lineHeight, letterSpacing } of candidate.assignments) {
@@ -244,7 +244,8 @@ async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBu
     const family = `${fontName(font)} (${"token" in target ? target.token : target.selector})`;
     const key = `${family} ${sizeAdjust}`;
     const kept = faces.get(key);
-    // A Dropped font replaced under the same name is a new source.
+    // A Dropped font replaced under the same name is a new source. A face that
+    // failed is kept too: Firefox won't fetch its URL again in this page.
     const face =
       kept?.from === from
         ? kept.face
@@ -361,7 +362,7 @@ class TypetronPanel extends HTMLElement {
 
     let state = loadState();
     const [fonts, database] = await Promise.all([folderFonts(), fontDatabase()]);
-    // All Dropped fonts' bytes, read once so applying stays synchronous.
+    // All Dropped fonts' bytes, read once so applying never waits on the database.
     const saved = database.transaction("fonts").objectStore("fonts");
     const [names, bytes] = await Promise.all([settled(saved.getAllKeys()), settled(saved.getAll())]);
     const dropped = new Map(names.map((name, index): [string, ArrayBuffer] => [String(name), bytes[index]]));
@@ -377,7 +378,7 @@ class TypetronPanel extends HTMLElement {
     const store = (): void => localStorage.setItem(storageKey, JSON.stringify(state));
     const save = (): void => {
       store();
-      apply(state, fonts, dropped);
+      void apply(state, fonts, dropped);
     };
 
     const control = (target: Target): HTMLDivElement => {
@@ -515,7 +516,7 @@ class TypetronPanel extends HTMLElement {
       await write((store) => store.clear());
       dropped.clear();
       state = freshState();
-      apply(state, fonts, dropped);
+      void apply(state, fonts, dropped);
       render();
     };
     // Same name as a Dropped font already there: the new file replaces it.
@@ -537,7 +538,7 @@ class TypetronPanel extends HTMLElement {
         dropped.set(file.name, fileBytes);
       }
       report.textContent = problems.join(" ");
-      apply(state, fonts, dropped);
+      void apply(state, fonts, dropped);
       render();
     };
     const picker = (): HTMLLabelElement => {
@@ -593,7 +594,7 @@ class TypetronPanel extends HTMLElement {
     // inline what the sheet alone wins.
     observer.observe(document, { childList: true, subtree: true });
     reach(document);
-    apply(state, fonts, dropped);
+    void apply(state, fonts, dropped);
 
     // Only the Panel is a drop zone: cancelling dragenter and dragover lets a drop land on it.
     for (const type of ["dragenter", "dragover"]) this.addEventListener(type, (event) => event.preventDefault());
