@@ -57,9 +57,9 @@ async function folderFonts(): Promise<string[]> {
 // Assignments. Target and font are tagged, so new kinds fit in without a
 // migration.
 /** A Group target holds its Group's family, as the browser serializes it. */
-type Target = { token: string } | { selector: string } | { group: string };
+export type Target = { token: string } | { selector: string } | { group: string };
 type Font = { folder: string } | { dropped: string };
-interface Assignment {
+export interface Assignment {
   target: Target;
   font: Font;
   /** The face's size-adjust, in percent. */
@@ -72,7 +72,7 @@ interface Assignment {
   /** In em. */
   letterSpacing?: number;
 }
-interface Candidate {
+export interface Candidate {
   name: string;
   assignments: Assignment[];
   /** The Selector targets in the order they were added, with or without an Assignment. */
