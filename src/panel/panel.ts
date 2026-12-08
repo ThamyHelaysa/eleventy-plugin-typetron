@@ -157,7 +157,10 @@ function fontDatabase(): Promise<IDBDatabase> {
 const tokenSheet = new CSSStyleSheet();
 const selectorSheet = new CSSStyleSheet();
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet, selectorSheet];
-let faces: FontFace[] = [];
+/** The applied faces, by family and size-adjust, with the source each was made from. */
+let faces = new Map<string, { from: string | ArrayBuffer; face: FontFace }>();
+/** Counts applies, so one a newer apply has overtaken doesn't swap anything in. */
+let applies = 0;
 
 /** A node's elements, and those in open shadow roots under them; never the Panel. */
 function elementsUnder(node: Document | ShadowRoot | Element): Element[] {
@@ -274,14 +277,14 @@ function source(font: Font, fonts: string[], dropped: Map<string, ArrayBuffer>):
 }
 
 /**
- * Applies the Active candidate's Assignments to the page. One whose font
- * isn't there is skipped, but stays in the state.
+ * Applies the Active candidate's Assignments to the page once their faces
+ * have loaded, so text never shows without its face. One whose font isn't
+ * there is skipped, but stays in the state.
  */
-function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>): void {
-  release();
-  for (const face of faces) document.fonts.delete(face);
-  faces = [];
+async function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>): Promise<void> {
+  const run = ++applies;
   const candidate = state.candidates[state.active]!;
+  const next: typeof faces = new Map();
   let declarations = "";
   const rules = new Map<string, Record<string, string>>();
   for (const { target, font, sizeAdjust = 100, weight, lineHeight, letterSpacing } of candidate.assignments) {
@@ -290,13 +293,19 @@ function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>)
     // Each Assignment loads its own face, under its own name, so one font
     // can carry a different size-adjust on two Targets.
     const family = `${fontName(font)} (${targetName(target)})`;
-    // A face's weight defaults to 400, and browsers clamp a variable font's
-    // weight to it. The full range lets the site's weights and the weight
-    // Adjustment reach any weight the font has, but a static font then gets
-    // no synthetic bold.
-    const face = new FontFace(family, from, { sizeAdjust: `${sizeAdjust}%`, weight: "1 1000" });
-    document.fonts.add(face);
-    faces.push(face);
+    const key = `${family} ${sizeAdjust}`;
+    const kept = faces.get(key);
+    // A Dropped font replaced under the same name is a new source. A face that
+    // failed is kept too: Firefox won't fetch its URL again in this page.
+    const face =
+      kept?.from === from
+        ? kept.face
+        : // A face's weight defaults to 400, and browsers clamp a variable
+          // font's weight to it. The full range lets the site's weights and
+          // the weight Adjustment reach any weight the font has, but a static
+          // font then gets no synthetic bold.
+          new FontFace(family, from, { sizeAdjust: `${sizeAdjust}%`, weight: "1 1000" });
+    next.set(key, { from, face });
     // CSS.escape's escapes hold in a string too, so quotes, backslashes and
     // newlines in a selector or a file name stay text.
     const value = `"${CSS.escape(family)}"`;
@@ -310,6 +319,15 @@ function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>)
       });
     }
   }
+  // Loaded outside document.fonts, so a face that hasn't loaded is never
+  // the one the page uses. One that fails leaves its text on the fallback.
+  await Promise.allSettled([...next.values()].map(({ face }) => face.load()));
+  if (run !== applies) return;
+  // From here on synchronous: the page never paints a half-done swap.
+  release();
+  for (const { face } of faces.values()) document.fonts.delete(face);
+  for (const { face } of next.values()) document.fonts.add(face);
+  faces = next;
   tokenSheet.replaceSync(`:root { ${declarations}}`);
   // Group rules first, then Selector rules, each in the order they were
   // added, so editing one never changes which of two equally specific rules
@@ -405,7 +423,7 @@ class TypetronPanel extends HTMLElement {
       return [];
     };
     const [fonts, database] = await Promise.all([folderFonts().catch(unlisted), fontDatabase()]);
-    // All Dropped fonts' bytes, read once so applying stays synchronous.
+    // All Dropped fonts' bytes, read once so applying never waits on the database.
     const saved = database.transaction("fonts").objectStore("fonts");
     const [names, bytes] = await Promise.all([settled(saved.getAllKeys()), settled(saved.getAll())]);
     const dropped = new Map(names.map((name, index): [string, ArrayBuffer] => [String(name), bytes[index]]));
@@ -421,7 +439,7 @@ class TypetronPanel extends HTMLElement {
     const store = (): void => localStorage.setItem(storageKey, JSON.stringify(state));
     const save = (): void => {
       store();
-      apply(state, fonts, dropped);
+      void apply(state, fonts, dropped);
     };
 
     const control = (target: Target): HTMLDivElement => {
@@ -583,7 +601,7 @@ class TypetronPanel extends HTMLElement {
       await write((store) => store.clear());
       dropped.clear();
       state = freshState();
-      apply(state, fonts, dropped);
+      void apply(state, fonts, dropped);
       render();
     };
     // Same name as a Dropped font already there: the new file replaces it.
@@ -605,7 +623,7 @@ class TypetronPanel extends HTMLElement {
         dropped.set(file.name, fileBytes);
       }
       report.textContent = problems.join(" ");
-      apply(state, fonts, dropped);
+      void apply(state, fonts, dropped);
       render();
     };
     const picker = (): HTMLLabelElement => {
@@ -663,7 +681,7 @@ class TypetronPanel extends HTMLElement {
     // inline what the sheet alone wins.
     observer.observe(document, { childList: true, subtree: true });
     reach(document);
-    apply(state, fonts, dropped);
+    void apply(state, fonts, dropped);
 
     // Only the Panel is a drop zone: cancelling dragenter and dragover lets a drop land on it.
     for (const type of ["dragenter", "dragover"]) this.addEventListener(type, (event) => event.preventDefault());

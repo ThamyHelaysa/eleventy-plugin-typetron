@@ -611,9 +611,10 @@ test("a Dropped font is known by its file name: the same name replaces it, and a
   // What body text measures in each font, from the folder.
   const widthIn = async (font: string) => {
     await mono!.selectOption(font);
+    // The previous font's face stays until this one has loaded.
     await expect
-      .poll(() => page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").length))
-      .toBe(1);
+      .poll(() => page.evaluate(() => [...document.fonts].map((face) => face.status === "loaded" && face.family)))
+      .toEqual([expect.stringContaining(font)]);
     return textWidth(bodyText);
   };
   const [gothicWidth, jetBrainsWidth] = [await widthIn("League Gothic.otf"), await widthIn("JetBrains Mono.ttf")];
@@ -774,6 +775,128 @@ test("pressing t cycles the Active candidate in order, back to Site fonts", asyn
   await expect(h1).toHaveCSS("font-family", /League Gothic\.otf/);
 });
 
+declare global {
+  interface Window {
+    __unloadedFaces: string[];
+  }
+}
+
+/** Resolves once every face in document.fonts has loaded. */
+async function facesLoaded(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].every((face) => face.status === "loaded")))
+    .toBe(true);
+}
+
+/**
+ * From now on, on every animation frame, notes each Folder or Dropped font
+ * the page's text names that has no face in document.fonts, or one that
+ * isn't loaded.
+ * Returns a reader, which waits one more frame.
+ */
+async function watchFaces(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    window.__unloadedFaces = [];
+    const unquoted = (family: string): string => family.replace(/^"(.*)"$/, "$1");
+    const check = (): void => {
+      for (const element of document.querySelectorAll("h1, main > p")) {
+        const family = unquoted(getComputedStyle(element).fontFamily);
+        // The site's own font.
+        if (!/\.(woff2?|ttf|otf)\b/.test(family)) continue;
+        const statuses = [...document.fonts].filter((face) => unquoted(face.family) === family).map((face) => face.status);
+        if (!statuses.length || statuses.some((status) => status !== "loaded")) {
+          window.__unloadedFaces.push(`${family}: ${statuses.join() || "no face"}`);
+        }
+      }
+      requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  });
+  return async () => {
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    return page.evaluate(() => window.__unloadedFaces);
+  };
+}
+
+test("switching Candidates whose fonts have loaded never shows text without its face loaded", async ({ page }) => {
+  const h1 = page.locator("h1");
+  await page.goto(`${servers.on}/`);
+  await twoCandidates(page);
+  await page.getByRole("button", { name: "Candidate 1", exact: true }).click();
+  await expect(h1).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await facesLoaded(page);
+
+  const unloaded = await watchFaces(page);
+  for (const [name, font] of [
+    ["Candidate 2", /League Gothic\.otf/],
+    ["Candidate 1", /InterVariable\.woff2/],
+    ["Candidate 2", /League Gothic\.otf/],
+  ] as const) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(h1).toHaveCSS("font-family", font);
+  }
+  expect(await unloaded()).toEqual([]);
+});
+
+test("typing a size-adjust never shows text without its face loaded, nor the other Assignments' text", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  // Body text, through --font-sans, keeps its face while --font-serif changes.
+  await page.getByRole("combobox", { name: "--font-mono" }).selectOption("JetBrains Mono.ttf");
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await facesLoaded(page);
+
+  const unloaded = await watchFaces(page);
+  await page.getByLabel("--font-serif size-adjust %").pressSequentially("150");
+  await expect
+    .poll(() => page.evaluate(() => [...document.fonts].map((face) => face.sizeAdjust).sort()))
+    .toEqual(["100%", "150%"]);
+  expect(await unloaded()).toEqual([]);
+});
+
+test("pressing the shortcut quickly ends on the right Candidate, with its fonts applied", async ({ page }) => {
+  const h1 = page.locator("h1");
+  // Once slow, Candidate 2's font takes long enough that a switch to it
+  // finishes loading after the switches pressed later.
+  let slow = false;
+  let slowLoads = 0;
+  let pending = 0;
+  await page.route("**/__typetron/fonts/League%20Gothic.otf", async (route) => {
+    pending++;
+    if (slow) {
+      slowLoads++;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    await route.continue();
+    pending--;
+  });
+  await page.goto(`${servers.on}/`);
+  await twoCandidates(page);
+  slow = true;
+
+  // Site fonts, Candidate 1, Candidate 2, Site fonts, Candidate 1.
+  for (let press = 0; press < 5; press++) await page.keyboard.press("t");
+  await expect(page.getByRole("button", { name: "Candidate 1", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(h1).toHaveCSS("font-family", /InterVariable\.woff2/);
+  // The slow switch to Candidate 2 has loaded by now, and changed nothing.
+  await expect.poll(() => pending).toBe(0);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  expect(slowLoads).toBe(1);
+  expect(await h1.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/InterVariable\.woff2/);
+  expect(await page.evaluate(() => [...document.fonts].map((face) => face.family))).toEqual([
+    expect.stringMatching(/InterVariable\.woff2/),
+  ]);
+});
+
+test("a Folder font that fails to load doesn't hold up the switch", async ({ page }) => {
+  await page.route("**/__typetron/fonts/JetBrains%20Mono.ttf", (route) => route.fulfill({ status: 404 }));
+  await page.goto(`${servers.on}/`);
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await page.getByRole("combobox", { name: "--font-mono" }).selectOption("JetBrains Mono.ttf");
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /InterVariable\.woff2/);
+});
+
 test("the shortcut does nothing while focus is in a field, in a shadow root too", async ({ page }) => {
   await page.goto(`${servers.on}/`);
   await componentsReady(page);
@@ -858,9 +981,8 @@ test("a variable font on a Token target renders the weight the site asks for, in
   const h1 = page.locator("h1");
   await page.goto(`${servers.on}/`);
   await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
-  await expect
-    .poll(() => page.evaluate(() => [...document.fonts].every((face) => face.status === "loaded")))
-    .toBe(true);
+  await expect(h1).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await facesLoaded(page);
   // The site's own weight on the heading, as its theme would set it.
   const widthAt = async (weight: string) => {
     await h1.evaluate((element: HTMLElement, weight) => (element.style.fontWeight = weight), weight);
