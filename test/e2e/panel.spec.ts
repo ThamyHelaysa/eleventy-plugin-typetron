@@ -255,6 +255,192 @@ test("an invalid selector is reported in the Panel, which keeps working", async 
   expect(errors).toEqual([]);
 });
 
+/** Runs a Scan from the Panel and returns the Groups it lists, by family. */
+async function scan(page: Page): Promise<string[]> {
+  await page.getByRole("button", { name: "Scan page" }).click();
+  const groups = await page.getByRole("group", { name: "Groups" }).getByRole("button").allTextContents();
+  return groups.map((group) => group.replace(/^Add /, ""));
+}
+
+// Patterns for the fixture's families as the site ships them: Chromium quotes
+// names with spaces, Firefox and WebKit don't.
+const serifFamily = '"?Fixture Serif"?, Georgia, serif';
+const lockedFamily = '"?Fixture Locked"?, monospace';
+
+test("the Scan lists the page's Groups by family, inside open shadow roots too", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  // A family only an open shadow root uses.
+  await page.evaluate(() => {
+    const text = document.createElement("p");
+    text.textContent = "Only in a shadow root.";
+    text.style.fontFamily = '"Shadow Only"';
+    const host = document.createElement("div");
+    host.attachShadow({ mode: "open" }).append(text);
+    document.querySelector("main")!.append(host);
+  });
+  const groups = await scan(page);
+  expect(groups.map((group) => group.replaceAll('"', ""))).toEqual(
+    expect.arrayContaining([
+      "Fixture Mono, ui-monospace, monospace",
+      "Fixture Serif, Georgia, serif",
+      "Fixture Locked, monospace",
+      "Shadow Only",
+    ]),
+  );
+  // Never the Panel's own.
+  expect(groups).not.toContain("system-ui, sans-serif");
+  expect(new Set(groups).size).toBe(groups.length);
+});
+
+/** Adds the Group of a family (a pattern) found by a Scan as a Group target. */
+async function addGroup(page: Page, family: string): Promise<void> {
+  await page.getByRole("group", { name: "Groups" }).getByRole("button", { name: new RegExp(`^Add ${family}$`) }).click();
+}
+
+/** A Group target's font list. */
+function groupFont(page: Page, family: string): Locator {
+  return page.getByRole("combobox", { name: new RegExp(`^${family}$`) });
+}
+
+test("the Scan measures Site fonts, not the Active candidate", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  const siteGroups = await scan(page);
+  // Tokens, a Selector target forced inline, and a Group target.
+  await page.getByRole("combobox", { name: "--font-serif" }).selectOption("InterVariable.woff2");
+  await page.getByRole("combobox", { name: "--font-mono" }).selectOption("JetBrains Mono.ttf");
+  await addSelector(page, ".meta");
+  await page.getByRole("combobox", { name: ".meta", exact: true }).selectOption("League Gothic.otf");
+  await addGroup(page, serifFamily);
+  await groupFont(page, serifFamily).selectOption("League Gothic.otf");
+  await expect(page.locator("main .meta")).toHaveAttribute("style", /League Gothic\.otf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+
+  expect(await scan(page)).toEqual(siteGroups);
+  // And the page keeps the Candidate.
+  await expect(page.locator("main .meta")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+});
+
+test("an Assignment on a Group target changes every element of that Group, in open shadow roots too", async ({ page }) => {
+  const violations = await recordCspViolations(page);
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await scan(page);
+  await addGroup(page, serifFamily);
+  await groupFont(page, serifFamily).selectOption("League Gothic.otf");
+
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /League Gothic\.otf/);
+  // Other Groups keep the site's font.
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /Fixture Mono/);
+  await expect(page.locator("fixture-card p")).toHaveCSS("font-family", /Fixture Mono/);
+  // A Selector target wins over a Group target where both match.
+  await addSelector(page, "h1");
+  await page.getByRole("combobox", { name: "h1", exact: true }).selectOption("JetBrains Mono.ttf");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /JetBrains Mono\.ttf/);
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("html")).not.toHaveAttribute("style");
+  expect(await violations()).toEqual([]);
+});
+
+test("weight, line height and letter spacing change a Group target, inline !important where a layered one beats it", async ({ page }) => {
+  const meta = page.locator("main .meta");
+  const span = page.locator("main .meta span");
+  await page.goto(`${servers.on}/`);
+  await scan(page);
+  await addGroup(page, lockedFamily);
+  const adjustment = (label: string) => page.getByRole("spinbutton", { name: new RegExp(`^${lockedFamily} ${label}$`) });
+  await expect(adjustment("weight")).toBeDisabled();
+  await groupFont(page, lockedFamily).selectOption("InterVariable.woff2");
+  await expect(meta).toHaveCSS("font-family", /InterVariable\.woff2/);
+  await expect(meta).toHaveAttribute("style", /font-family: .*InterVariable\.woff2.* !important/);
+  // The span inherits .meta's family, so it's in the Group too.
+  await expect(span).toHaveCSS("font-family", /InterVariable\.woff2/);
+
+  await adjustment("weight").fill("700");
+  await adjustment("line height").fill("2");
+  await adjustment("letter spacing em").fill("0.25");
+  // .meta text is 16px.
+  for (const element of [meta, span]) {
+    await expect(element).toHaveCSS("font-weight", "700");
+    await expect(element).toHaveCSS("line-height", "32px");
+    await expect(element).toHaveCSS("letter-spacing", "4px");
+  }
+  await expect(meta).toHaveAttribute("style", /font-weight: 700 !important/);
+
+  await page.getByRole("button", { name: "Site fonts" }).click();
+  await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
+  await expect(meta).not.toHaveAttribute("style");
+});
+
+test("tags and classes found by the Scan become Selector targets in one action", async ({ page }) => {
+  const suggested = page.getByRole("group", { name: "Suggested selectors" });
+  await page.goto(`${servers.on}/`);
+  await componentsReady(page);
+  await page.evaluate(() => document.querySelector("h1")!.classList.add("md:title"));
+  await scan(page);
+  await expect(suggested.getByRole("button", { name: "Add .meta", exact: true })).toBeVisible();
+  // Not the page's scripts.
+  await expect(suggested.getByRole("button", { name: "Add script", exact: true })).toHaveCount(0);
+
+  // h3 is only inside the fixture card's shadow root; the class needs escaping.
+  for (const selector of ["h3", ".md\\:title"]) {
+    await suggested.getByRole("button", { name: `Add ${selector}`, exact: true }).click();
+    await page.getByRole("combobox", { name: selector, exact: true }).selectOption("League Gothic.otf");
+  }
+  await expect(page.locator("fixture-card h3")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+});
+
+test("a Group target applies to that family's elements on other pages, after a reload and when added after load", async ({ page }) => {
+  await page.goto(`${servers.on}/`);
+  await scan(page);
+  await addGroup(page, serifFamily);
+  await groupFont(page, serifFamily).selectOption("League Gothic.otf");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+
+  await page.getByRole("link", { name: "Blog" }).click();
+  await expect(page.locator("h1")).toHaveCSS("font-family", /League Gothic\.otf/);
+  await page.getByRole("link", { name: "First post" }).click();
+  await page.reload();
+  await componentsReady(page);
+  await expect(groupFont(page, serifFamily)).toHaveValue("League Gothic.otf");
+  for (const heading of ["h1", "main h2", "fixture-card h3"]) {
+    await expect(page.locator(heading)).toHaveCSS("font-family", /League Gothic\.otf/);
+  }
+  await expect(page.locator("main > p").first()).toHaveCSS("font-family", /Fixture Mono/);
+
+  // A heading and a component added after load, and a component whose shadow
+  // root appears when it's defined later.
+  await page.evaluate(async () => {
+    const heading = document.createElement("h2");
+    heading.id = "later-heading";
+    heading.textContent = "Added later";
+    const card = document.createElement("fixture-card");
+    card.id = "later-card";
+    document.querySelector("main")!.append(heading, card, document.createElement("late-heading"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    customElements.define(
+      "late-heading",
+      class extends HTMLElement {
+        connectedCallback() {
+          const text = document.createElement("h3");
+          text.textContent = "Defined after load.";
+          text.style.fontFamily = "var(--font-serif)";
+          this.attachShadow({ mode: "open" }).append(text);
+        }
+      },
+    );
+  });
+  for (const heading of ["#later-heading", "#later-card h3", "late-heading h3"]) {
+    await expect(page.locator(heading)).toHaveCSS("font-family", /League Gothic\.otf/);
+  }
+  await expect(page.locator("#later-card p")).toHaveCSS("font-family", /Fixture Mono/);
+});
+
 test("Candidates, the Active candidate and size-adjust survive navigation and reload", async ({ page }) => {
   const violations = await recordCspViolations(page);
   const errors: string[] = [];
@@ -359,6 +545,26 @@ test("a font file dropped onto the Panel is listed as a Dropped font and an Assi
   // ADR-0005: the bytes load as they are, with no URL the CSP would block.
   expect(fontRequests).toEqual([]);
   expect(await violations()).toEqual([]);
+});
+
+test("a TYPETRON folder that can't be read is reported in the Panel, which keeps working with Dropped fonts", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  // What the dev server answers when the folder isn't there.
+  const missing = "The TYPETRON folder /Users/me/Downlods/fonts doesn't exist. Is the path misspelled?";
+  await page.route("**/__typetron/fonts.json", (route) => route.fulfill({ status: 500, body: missing }));
+  const problem = page.locator("typetron-panel").getByRole("alert").filter({ hasText: "TYPETRON" });
+  await page.goto(`${servers.on}/`);
+  await expect(problem).toHaveText(missing);
+  const serif = page.getByRole("combobox", { name: "--font-serif" });
+  await expect(serif.locator("option")).toHaveText(["Site font"]);
+
+  await dropFiles(page, [droppedGothic]);
+  await serif.selectOption("Dropped Gothic.otf (dropped)");
+  await expect(page.locator("h1")).toHaveCSS("font-family", /Dropped Gothic\.otf/);
+  // A drop's own report doesn't take it away.
+  await expect(problem).toHaveText(missing);
+  expect(errors).toEqual([]);
 });
 
 test("a font file picked with the Panel's file picker is listed as a Dropped font too", async ({ page }) => {
@@ -691,15 +897,19 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const [sans, serif, mono] = tokens.map((token) => page.getByRole("combobox", { name: token }));
   const bodyText = page.locator("main > p").first();
+  /** Tabs forward to a control, past controls the test doesn't count. */
+  const tabTo = async (control: Locator) => {
+    for (let presses = 0; presses < 40 && !(await control.evaluate((el) => el.matches(":focus"))); presses++) {
+      await tab();
+    }
+    await expect(control).toBeFocused();
+  };
   await page.goto(`${servers.on}/`);
   await expect(sans!).toBeVisible();
 
   // The Panel comes after the site's own controls.
   const siteFonts = button("Site fonts");
-  for (let presses = 0; presses < 20 && !(await siteFonts.evaluate((el) => el.matches(":focus"))); presses++) {
-    await tab();
-  }
-  await expect(siteFonts).toBeFocused();
+  await tabTo(siteFonts);
   await page.keyboard.press("Enter");
   await expect(siteFonts).toHaveAttribute("aria-pressed", "true");
   await expect(siteFonts).toBeFocused();
@@ -764,11 +974,37 @@ test("every Panel control can be reached and used from the keyboard", async ({ p
   await expect(meta).toHaveCSS("font-family", /Fixture Locked/);
   await expect(selectorField).toBeFocused();
 
-  const picker = page.getByLabel("Add font files");
-  for (const control of [button("Add selector"), picker]) {
+  const scanButton = button("Scan page");
+  for (const control of [button("Add selector"), scanButton]) {
     await tab();
     await expect(control).toBeFocused();
   }
+  await page.keyboard.press("Enter");
+  await expect(scanButton).toBeFocused();
+  // The first Group is body text's.
+  const firstGroup = page.getByRole("group", { name: "Groups" }).getByRole("button").first();
+  await tab();
+  await expect(firstGroup).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(firstGroup).toBeFocused();
+  // The new Group target's row comes before the Scan.
+  const backTab = () => page.keyboard.press(browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab");
+  await backTab();
+  await backTab();
+  await expect(page.getByRole("button", { name: /^Remove "?Fixture Mono/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /^Remove "?Fixture Mono/ })).toHaveCount(0);
+  await expect(scanButton).toBeFocused();
+
+  // Past the Scan's other findings, which differ between browsers.
+  const suggestion = page.getByRole("group", { name: "Suggested selectors" }).getByRole("button", { name: "Add body", exact: true });
+  await tabTo(suggestion);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("combobox", { name: "body", exact: true })).toBeVisible();
+  await expect(suggestion).toBeFocused();
+
+  const picker = page.getByLabel("Add font files");
+  await tabTo(picker);
   const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Space");
   await (await chooser).setFiles([droppedGothic]);

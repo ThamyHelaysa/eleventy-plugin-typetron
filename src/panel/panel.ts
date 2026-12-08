@@ -23,7 +23,7 @@ panelSheet.replaceSync(`
     z-index: 2147483647 !important;
   }
   section {
-    display: grid; gap: 0.5rem; padding: 0.75rem; max-height: calc(100vh - 2rem); overflow: auto; box-sizing: border-box;
+    display: grid; gap: 0.5rem; padding: 0.75rem; max-width: 20rem; max-height: calc(100vh - 2rem); overflow: auto; box-sizing: border-box;
     font: 13px/1.4 system-ui, sans-serif; color: #111; background: #fff;
     border: 1px solid #888; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
   }
@@ -46,22 +46,25 @@ function siteTokens(): string[] {
   return ["--font-sans", "--font-serif", "--font-mono"].filter((token) => root.getPropertyValue(token).trim());
 }
 
-/** The Folder fonts, from the font list route next to this script. */
+/** The Folder fonts, from the font list route next to this script. Throws the server's reason when it can't list them. */
 async function folderFonts(): Promise<string[]> {
-  return (await fetch(new URL("fonts.json", import.meta.url))).json();
+  const response = await fetch(new URL("fonts.json", import.meta.url));
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
 }
 
 // The spec's Candidate shape: Site fonts first, then Candidates holding
-// Assignments. Target and font are tagged, so Group targets fit in later
-// without a migration.
-type Target = { token: string } | { selector: string };
+// Assignments. Target and font are tagged, so new kinds fit in without a
+// migration.
+/** A Group target holds its Group's family, as the browser serializes it. */
+type Target = { token: string } | { selector: string } | { group: string };
 type Font = { folder: string } | { dropped: string };
 interface Assignment {
   target: Target;
   font: Font;
   /** The face's size-adjust, in percent. */
   sizeAdjust?: number;
-  // Declarations in a Selector target's rule, so only on those.
+  // Declarations in a Selector or Group target's rule, so only on those.
   /** 1 to 1000. */
   weight?: number;
   /** A unitless number. */
@@ -74,6 +77,21 @@ interface Candidate {
   assignments: Assignment[];
   /** The Selector targets in the order they were added, with or without an Assignment. */
   selectors?: string[];
+  /** The Group targets' families, likewise. */
+  groups?: string[];
+}
+
+/** A Target's name in the Panel. */
+function targetName(target: Target): string {
+  return "token" in target ? target.token : "selector" in target ? target.selector : target.group;
+}
+
+/**
+ * The rule selector for a Group's marked elements. No specificity, so a
+ * Selector target wins over a Group target where both match.
+ */
+function groupSelector(family: string): string {
+  return `:where([data-typetron="${CSS.escape(family)}"])`;
 }
 interface State {
   candidates: Candidate[];
@@ -134,8 +152,8 @@ function fontDatabase(): Promise<IDBDatabase> {
 }
 
 // Token targets go in one constructed sheet on the document, `:root` only,
-// with no layer. Selector targets go in one sheet shared by the document and
-// every open shadow root (ADR-0004).
+// with no layer. Selector and Group targets go in one sheet shared by the
+// document and every open shadow root (ADR-0004).
 const tokenSheet = new CSSStyleSheet();
 const selectorSheet = new CSSStyleSheet();
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, tokenSheet, selectorSheet];
@@ -174,7 +192,40 @@ function reach(node: Document | Element): void {
     // Defining a custom element can attach its shadow root with no mutation to see.
     if (element.matches(":not(:defined)")) customElements.whenDefined(element.localName).then(() => reach(element));
   }
-  force(node);
+  mark(node);
+}
+
+/**
+ * Marks each element under a node with its font family as the site ships it,
+ * measured with Typetron's sheets and inline fallback off, for Group rules to
+ * target. Then forces the Selector sheet under it again.
+ */
+function mark(node: Document | Element): void {
+  // Children inherit the fallback's inline values, so it goes while measuring,
+  // and then the whole page needs forcing again, not only this node.
+  const released = forced.size > 0;
+  release();
+  tokenSheet.disabled = selectorSheet.disabled = true;
+  const elements = elementsUnder(node);
+  // All read before any write, so the browser computes styles once.
+  const families = elements.map((element) => getComputedStyle(element).fontFamily);
+  tokenSheet.disabled = selectorSheet.disabled = false;
+  elements.forEach((element, index) => element.setAttribute("data-typetron", families[index]!));
+  force(released ? document : node);
+}
+
+/** The Scan: the page's Groups and its tags and classes, in the order they first appear. */
+function scanPage(): { groups: string[]; selectors: string[] } {
+  mark(document);
+  const groups = new Set<string>();
+  const selectors = new Set<string>();
+  for (const element of elementsUnder(document.body)) {
+    if (element.matches("script, style, template, noscript")) continue;
+    groups.add(element.getAttribute("data-typetron")!);
+    selectors.add(element.localName);
+    for (const name of element.classList) selectors.add(`.${CSS.escape(name)}`);
+  }
+  return { groups: [...groups], selectors: [...selectors] };
 }
 
 // The elements the inline fallback changed, with the inline values the site
@@ -238,7 +289,7 @@ function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>)
     if (!from) continue;
     // Each Assignment loads its own face, under its own name, so one font
     // can carry a different size-adjust on two Targets.
-    const family = `${fontName(font)} (${"token" in target ? target.token : target.selector})`;
+    const family = `${fontName(font)} (${targetName(target)})`;
     // A face's weight defaults to 400, and browsers clamp a variable font's
     // weight to it. The full range lets the site's weights and the weight
     // Adjustment reach any weight the font has, but a static font then gets
@@ -251,7 +302,7 @@ function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>)
     const value = `"${CSS.escape(family)}"`;
     if ("token" in target) declarations += `${target.token}: ${value}; `;
     else {
-      rules.set(target.selector, {
+      rules.set("selector" in target ? target.selector : groupSelector(target.group), {
         "font-family": value,
         "font-weight": String(weight ?? ""),
         "line-height": String(lineHeight ?? ""),
@@ -260,10 +311,11 @@ function apply(state: State, fonts: string[], dropped: Map<string, ArrayBuffer>)
     }
   }
   tokenSheet.replaceSync(`:root { ${declarations}}`);
-  // In the order the Selector targets were added, so editing one never
-  // changes which of two equally specific rules wins.
+  // Group rules first, then Selector rules, each in the order they were
+  // added, so editing one never changes which of two equally specific rules
+  // wins.
   selectorSheet.replaceSync("");
-  for (const selector of candidate.selectors ?? []) {
+  for (const selector of [...(candidate.groups ?? []).map(groupSelector), ...(candidate.selectors ?? [])]) {
     const rule = rules.get(selector);
     if (!rule) continue;
     const index = selectorSheet.insertRule(`${selector} {}`, selectorSheet.cssRules.length);
@@ -343,7 +395,16 @@ class TypetronPanel extends HTMLElement {
     root.append(section);
 
     let state = loadState();
-    const [fonts, database] = await Promise.all([folderFonts(), fontDatabase()]);
+    // A wrong TYPETRON folder leaves the Panel working, with Dropped fonts only.
+    const unlisted = (error: Error): string[] => {
+      // Its own alert, so a drop's report doesn't replace it.
+      const problem = document.createElement("p");
+      problem.setAttribute("role", "alert");
+      problem.textContent = error.message;
+      heading.after(problem);
+      return [];
+    };
+    const [fonts, database] = await Promise.all([folderFonts().catch(unlisted), fontDatabase()]);
     // All Dropped fonts' bytes, read once so applying stays synchronous.
     const saved = database.transaction("fonts").objectStore("fonts");
     const [names, bytes] = await Promise.all([settled(saved.getAllKeys()), settled(saved.getAll())]);
@@ -364,7 +425,7 @@ class TypetronPanel extends HTMLElement {
     };
 
     const control = (target: Target): HTMLDivElement => {
-      const name = "token" in target ? target.token : target.selector;
+      const name = targetName(target);
       const same = (assignment: Assignment): boolean => JSON.stringify(assignment.target) === JSON.stringify(target);
       const candidate = state.candidates[state.active]!;
       const select = document.createElement("select");
@@ -381,7 +442,7 @@ class TypetronPanel extends HTMLElement {
       select.value = assigned ? fontName(assigned.font) : "";
       const adjustments = [
         { key: "sizeAdjust", label: "size-adjust %", min: "1", placeholder: "100" },
-        ...("selector" in target
+        ...(!("token" in target)
           ? ([
               { key: "weight", label: "weight", min: "1", max: "1000" },
               { key: "lineHeight", label: "line height", min: "0" },
@@ -418,12 +479,13 @@ class TypetronPanel extends HTMLElement {
         for (const { input } of fields) input.disabled = !select.value;
         save();
       });
-      if ("selector" in target) {
+      if (!("token" in target)) {
+        const list = "selector" in target ? "selectors" : "groups";
         const remover = button("Remove", `remove ${name}`, () => {
-          candidate.selectors = candidate.selectors?.filter((selector) => selector !== name);
+          candidate[list] = candidate[list]?.filter((item) => item !== name);
           candidate.assignments = candidate.assignments.filter((assignment) => !same(assignment));
           save();
-          render("selector");
+          render("selector" in target ? "selector" : "scan");
         });
         remover.setAttribute("aria-label", `Remove ${name}`);
         row.append(remover);
@@ -485,13 +547,36 @@ class TypetronPanel extends HTMLElement {
           error.textContent = `"${selector}" is not a valid selector.`;
           return;
         }
-        const candidate = state.candidates[state.active]!;
-        candidate.selectors = [...new Set([...(candidate.selectors ?? []), selector])];
-        store();
-        render("selector");
+        addTarget("selectors", selector, "selector");
       });
       return form;
     };
+    /** Adds a Selector or Group target to the Active candidate, once. */
+    const addTarget = (list: "selectors" | "groups", item: string, focus?: string): void => {
+      const candidate = state.candidates[state.active]!;
+      candidate[list] = [...new Set([...(candidate[list] ?? []), item])];
+      store();
+      render(focus);
+    };
+    // The last Scan's findings: facts about this page, not saved.
+    let found: ReturnType<typeof scanPage> | undefined;
+    /** One button per Scan finding, each adding it as a Target. */
+    const findings = (label: string, list: "selectors" | "groups", items: string[]): HTMLDivElement => {
+      const buttons = document.createElement("div");
+      buttons.setAttribute("role", "group");
+      buttons.setAttribute("aria-label", label);
+      buttons.append(...items.map((item) => button(`Add ${item}`, `${label} ${item}`, () => addTarget(list, item))));
+      return buttons;
+    };
+    const scanControls = (): HTMLElement[] => [
+      button("Scan page", "scan", () => {
+        found = scanPage();
+        render();
+      }),
+      ...(found
+        ? [findings("Groups", "groups", found.groups), findings("Suggested selectors", "selectors", found.selectors)]
+        : []),
+    ];
     const clear = async (): Promise<void> => {
       localStorage.removeItem(storageKey);
       // clear(), not deleteDatabase: that waits for this open connection to close.
@@ -551,7 +636,7 @@ class TypetronPanel extends HTMLElement {
       );
       // Site fonts has no Assignments and can't be removed.
       const remover = button("Remove candidate", "remove", remove);
-      const selectors = state.candidates[state.active]!.selectors ?? [];
+      const { selectors = [], groups = [] } = state.candidates[state.active]!;
       const controls =
         state.active === 0
           ? []
@@ -561,6 +646,8 @@ class TypetronPanel extends HTMLElement {
               ...tokens.map((token) => control({ token })),
               selectorField(),
               ...selectors.map((selector) => control({ selector })),
+              ...groups.map((group) => control({ group })),
+              ...scanControls(),
             ];
       const adder = button("Add candidate", "add", add);
       body.replaceChildren(list, adder, ...controls, picker(), button("Clear", "clear", clear));
